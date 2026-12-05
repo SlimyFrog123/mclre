@@ -1,11 +1,178 @@
 //! Entity and mob system matching LCE reference.
 
 use crate::physics::{PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
+use crate::GameMode;
 use mclre_core::mth::{AABB, Vec3};
 use mclre_core::{BlockStateId, GameRandom};
 use mclre_world::{BlockPos, ChunkPos};
 use std::collections::VecDeque;
 use std::fmt::Debug;
+
+/// Snapshot of an entity for AI queries during tick.
+/// Provides read-only access to entity state.
+#[derive(Debug, Clone)]
+pub struct EntitySnapshot {
+    pub id: i32,
+    pub entity_type: EntityType,
+    pub position: Vec3<f64>,
+    pub velocity: Vec3<f64>,
+    pub bounding_box: AABB<f64>,
+    pub health: f32,
+    pub max_health: f32,
+    pub is_alive: bool,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+    pub width: f32,
+    pub height: f32,
+    pub eye_height: f32,
+}
+
+/// Snapshot of a player for AI queries.
+#[derive(Debug, Clone)]
+pub struct PlayerSnapshot {
+    pub id: i32,
+    pub position: Vec3<f64>,
+    pub bounding_box: AABB<f64>,
+    pub health: f32,
+    pub max_health: f32,
+    pub is_alive: bool,
+    pub game_mode: GameMode,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+    pub width: f32,
+    pub height: f32,
+    pub eye_height: f32,
+}
+
+/// Context provided to entities during their tick.
+/// Provides read-only access to other entities and players.
+pub struct EntityTickContext<'a> {
+    entity_snapshots: Vec<EntitySnapshot>,
+    player_snapshots: Vec<PlayerSnapshot>,
+    chunk_storage: Option<&'a crate::ChunkStorage>,
+    rng: &'a mut GameRandom,
+    /// Commands deferred until after the tick phase.
+    pub deferred_commands: VecDeque<EntityCommand>,
+}
+
+/// Commands that can be deferred until after the tick.
+#[derive(Debug)]
+pub enum EntityCommand {
+    /// Spawn a new entity.
+    SpawnEntity(MobEntity),
+    /// Remove an entity by ID.
+    RemoveEntity(i32),
+    /// Update an entity's position (for server-authoritative position correction).
+    UpdatePosition { id: i32, position: Vec3<f64> },
+    /// Apply damage to an entity.
+    DamageEntity { id: i32, source: DamageSource, amount: f32 },
+}
+
+impl<'a> EntityTickContext<'a> {
+    pub fn new(
+        entity_snapshots: Vec<EntitySnapshot>,
+        player_snapshots: Vec<PlayerSnapshot>,
+        chunk_storage: Option<&'a crate::ChunkStorage>,
+        rng: &'a mut GameRandom,
+    ) -> Self {
+        Self {
+            entity_snapshots,
+            player_snapshots,
+            chunk_storage,
+            rng,
+            deferred_commands: VecDeque::new(),
+        }
+    }
+
+    /// Get all entity snapshots.
+    pub fn entities(&self) -> &[EntitySnapshot] {
+        &self.entity_snapshots
+    }
+
+    /// Get all player snapshots.
+    pub fn players(&self) -> &[PlayerSnapshot] {
+        &self.player_snapshots
+    }
+
+    /// Get an entity by ID.
+    pub fn get_entity(&self, id: i32) -> Option<&EntitySnapshot> {
+        self.entity_snapshots.iter().find(|e| e.id == id)
+    }
+
+    /// Get a player by ID.
+    pub fn get_player(&self, id: i32) -> Option<&PlayerSnapshot> {
+        self.player_snapshots.iter().find(|p| p.id == id)
+    }
+
+    /// Find the nearest player within range.
+    pub fn nearest_player(&self, position: Vec3<f64>, max_distance: f64) -> Option<&PlayerSnapshot> {
+        self.player_snapshots
+            .iter()
+            .filter(|p| p.is_alive && Self::is_targetable_game_mode(p.game_mode))
+            .filter(|p| {
+                let dx = p.position.x - position.x;
+                let dy = p.position.y - position.y;
+                let dz = p.position.z - position.z;
+                dx * dx + dy * dy + dz * dz <= max_distance * max_distance
+            })
+            .min_by(|a, b| {
+                let da = (a.position.x - position.x).powi(2)
+                    + (a.position.y - position.y).powi(2)
+                    + (a.position.z - position.z).powi(2);
+                let db = (b.position.x - position.x).powi(2)
+                    + (b.position.y - position.y).powi(2)
+                    + (b.position.z - position.z).powi(2);
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+    }
+
+    /// Check if a game mode is targetable by hostile mobs.
+    fn is_targetable_game_mode(mode: GameMode) -> bool {
+        matches!(mode, GameMode::Survival | GameMode::Adventure)
+    }
+
+    /// Get block state at position.
+    pub fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
+        if let Some(chunk_storage) = self.chunk_storage {
+            let chunks = chunk_storage.lock();
+            let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
+            if let Some(chunk) = chunks.get(&chunk_pos) {
+                let section_y = pos.pos.y.div_euclid(16) as usize;
+                if let Some(section) = chunk.section(section_y) {
+                    let local = mclre_world::LocalPos::new(
+                        pos.local_x(),
+                        pos.local_y(),
+                        pos.local_z(),
+                    ).ok()?;
+                    return Some(section.get(local));
+                }
+            }
+        }
+        Some(mclre_core::BlockStateId(0)) // Air
+    }
+
+    /// Get mutable RNG for gameplay randomness.
+    pub fn rng(&mut self) -> &mut GameRandom {
+        self.rng
+    }
+
+    /// Queue an entity to be spawned after the tick.
+    pub fn spawn_entity(&mut self, entity: MobEntity) {
+        self.deferred_commands.push_back(EntityCommand::SpawnEntity(entity));
+    }
+
+    /// Queue an entity to be removed after the tick.
+    pub fn remove_entity(&mut self, id: i32) {
+        self.deferred_commands.push_back(EntityCommand::RemoveEntity(id));
+    }
+
+    /// Queue damage to be applied to an entity after the tick.
+    pub fn damage_entity(&mut self, id: i32, source: DamageSource, amount: f32) {
+        self.deferred_commands.push_back(EntityCommand::DamageEntity { id, source, amount });
+    }
+}
 
 /// Damage source for entity damage
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -500,7 +667,7 @@ impl MoveControl {
         self.jump = jump;
     }
 
-    pub fn tick(&mut self, entity: &mut Entity, level: &mut SimLevel) {
+    pub fn tick(&mut self, entity: &mut Entity, context: &mut EntityTickContext) {
         match self.operation {
             MoveOperation::MoveTo => {
                 let dx = self.target_x - entity.position.x;
@@ -568,11 +735,11 @@ impl JumpControl {
 // ============================================================================
 
 pub trait Goal: Debug + Send + Sync {
-    fn can_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool;
-    fn can_continue_to_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool;
-    fn start(&mut self, entity: &mut MobEntity, level: &mut SimLevel);
-    fn stop(&mut self, entity: &mut MobEntity, level: &mut SimLevel);
-    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel);
+    fn can_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool;
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool;
+    fn start(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext);
+    fn stop(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext);
+    fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext);
     fn get_priority(&self) -> i32;
     fn get_required_control_flags(&self) -> ControlFlags;
     fn can_interrupt(&self) -> bool {
@@ -610,7 +777,7 @@ impl GoalSelector {
         self.goals.sort_by_key(|g| g.priority);
     }
 
-    pub fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    pub fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         let mut to_start = Vec::new();
         let mut to_stop = Vec::new();
 
@@ -632,14 +799,14 @@ impl GoalSelector {
 
             if is_using {
                 // Need to check can_use_in_system - we'll do this in a separate pass
-                let can_continue = self.can_use_in_system_for_priority(priority, entity, level)
-                    && ig.goal.can_continue_to_use(entity, level);
+                let can_continue = self.can_use_in_system_for_priority(priority, entity, context)
+                    && ig.goal.can_continue_to_use(entity, context);
                 if !can_continue {
                     to_stop.push(priority);
                 }
             } else {
-                let can_use = self.can_use_in_system_for_priority(priority, entity, level)
-                    && ig.goal.can_use(entity, level);
+                let can_use = self.can_use_in_system_for_priority(priority, entity, context)
+                    && ig.goal.can_use(entity, context);
                 if can_use {
                     to_start.push(priority);
                     // Mark as using
@@ -653,7 +820,7 @@ impl GoalSelector {
         // Stop goals that can no longer run
         for priority in to_stop {
             if let Some(ig) = self.goals.iter_mut().find(|g| g.priority == priority) {
-                ig.goal.stop(entity, level);
+                ig.goal.stop(entity, context);
                 ig.is_using = false;
             }
         }
@@ -665,86 +832,14 @@ impl GoalSelector {
                 .iter_mut()
                 .find(|g| g.priority == priority && g.is_using)
             {
-                ig.goal.start(entity, level);
+                ig.goal.start(entity, context);
             }
         }
 
         // Tick running goals
         for ig in &mut self.goals {
             if ig.is_using {
-                ig.goal.tick(entity, level);
-            }
-        }
-    }
-
-    /// Tick with access to SimLevel for block lookups (uses level.world_ref internally).
-    pub fn tick_with_world(
-        &mut self,
-        entity: &mut MobEntity,
-        level: &mut SimLevel,
-    ) {
-        let mut to_start = Vec::new();
-        let mut to_stop = Vec::new();
-
-        // First pass: check running goals and collect what needs to stop/start
-        // We need to collect the data first to avoid borrow conflicts
-        let goals_snapshot: Vec<(i32, bool)> = self
-            .goals
-            .iter()
-            .map(|ig| (ig.priority, ig.is_using))
-            .collect();
-
-        for (priority, is_using) in goals_snapshot {
-            // Find the goal again to check conditions
-            let ig_opt = self.goals.iter().find(|g| g.priority == priority);
-            if ig_opt.is_none() {
-                continue;
-            }
-            let ig = ig_opt.unwrap();
-
-            if is_using {
-                // Need to check can_use_in_system - we'll do this in a separate pass
-                let can_continue = self.can_use_in_system_for_priority(priority, entity, level)
-                    && ig.goal.can_continue_to_use(entity, level);
-                if !can_continue {
-                    to_stop.push(priority);
-                }
-            } else {
-                let can_use = self.can_use_in_system_for_priority(priority, entity, level)
-                    && ig.goal.can_use(entity, level);
-                if can_use {
-                    to_start.push(priority);
-                    // Mark as using
-                    if let Some(ig_mut) = self.goals.iter_mut().find(|g| g.priority == priority) {
-                        ig_mut.is_using = true;
-                    }
-                }
-            }
-        }
-
-        // Stop goals that can no longer run
-        for priority in to_stop {
-            if let Some(ig) = self.goals.iter_mut().find(|g| g.priority == priority) {
-                ig.goal.stop(entity, level);
-                ig.is_using = false;
-            }
-        }
-
-        // Start new goals
-        for priority in to_start {
-            if let Some(ig) = self
-                .goals
-                .iter_mut()
-                .find(|g| g.priority == priority && g.is_using)
-            {
-                ig.goal.start(entity, level);
-            }
-        }
-
-        // Tick running goals
-        for ig in &mut self.goals {
-            if ig.is_using {
-                ig.goal.tick(entity, level);
+                ig.goal.tick(entity, context);
             }
         }
     }
@@ -753,7 +848,7 @@ impl GoalSelector {
         &self,
         priority: i32,
         entity: &MobEntity,
-        level: &mut SimLevel,
+        context: &EntityTickContext,
     ) -> bool {
         // Find the goal with this priority
         let ig_opt = self.goals.iter().find(|g| g.priority == priority);
@@ -761,14 +856,14 @@ impl GoalSelector {
             return false;
         }
         let ig = ig_opt.unwrap();
-        self.can_use_in_system(ig, entity, level)
+        self.can_use_in_system(ig, entity, context)
     }
 
     fn can_use_in_system(
         &self,
         ig: &InternalGoal,
         entity: &MobEntity,
-        level: &mut SimLevel,
+        _context: &EntityTickContext,
     ) -> bool {
         for other in &self.goals {
             if std::ptr::eq(ig.goal.as_ref(), other.goal.as_ref()) && ig.priority == other.priority
@@ -808,27 +903,27 @@ impl PanicGoal {
 }
 
 impl Goal for PanicGoal {
-    fn can_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.last_hurt_time > 0 && entity.health > 0.0
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_continue_to_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.last_hurt_time > 0 && entity.health > 0.0
     }
 
-    fn start(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn start(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.move_control.operation = MoveOperation::MoveTo;
         entity.speed *= self.speed_modifier;
     }
 
-    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn stop(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed /= self.speed_modifier;
     }
 
-    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         // Find a safe position away from the threat
         // Simplified: just move in a random direction
-        let mut random = level.rng();
+        let mut random = context.rng();
         let angle = random.next_float() * 2.0 * std::f32::consts::PI;
         let dist = 10.0 + random.next_float() * 10.0;
         let x = entity.entity.position.x + angle.cos() as f64 * dist as f64;
@@ -863,26 +958,26 @@ impl BreedGoal {
 }
 
 impl Goal for BreedGoal {
-    fn can_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.is_baby == false && entity.age > 6000 // adult and not recently bred
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
-        self.can_use(entity, _level)
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
+        self.can_use(entity, context)
     }
 
-    fn start(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn start(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed *= self.speed_modifier;
     }
 
-    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn stop(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed /= self.speed_modifier;
     }
 
-    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         // Look for a partner nearby
         // Simplified: just move randomly
-        let mut random = level.rng();
+        let mut random = context.rng();
         let angle = random.next_float() * 2.0 * std::f32::consts::PI;
         let dist = 5.0 + random.next_float() * 5.0;
         let x = entity.entity.position.x + angle.cos() as f64 * dist as f64;
@@ -915,21 +1010,21 @@ impl FloatGoal {
 }
 
 impl Goal for FloatGoal {
-    fn can_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
+    fn can_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
         entity.entity.in_water && !entity.entity.on_ground
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
-        self.can_use(entity, level)
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
+        self.can_use(entity, context)
     }
 
-    fn start(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn start(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.jump_control.set_jumping(true);
     }
 
-    fn stop(&mut self, _entity: &mut MobEntity, _level: &mut SimLevel) {}
+    fn stop(&mut self, _entity: &mut MobEntity, _context: &mut EntityTickContext) {}
 
-    fn tick(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn tick(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         // Swim upward
         if entity.entity.velocity.y < 0.0 {
             entity.entity.velocity.y = 0.04;
@@ -967,20 +1062,20 @@ impl RandomStrollGoal {
 }
 
 impl Goal for RandomStrollGoal {
-    fn can_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
+    fn can_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
         if entity.move_control.operation != MoveOperation::Wait {
             return false;
         }
-        let mut random = level.rng();
+        let mut random = context.rng();
         random.next_float() < self.chance
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
         entity.move_control.operation == MoveOperation::MoveTo
     }
 
-    fn start(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
-        let mut random = level.rng();
+    fn start(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
+        let mut random = context.rng();
         let angle = random.next_float() * 2.0 * std::f32::consts::PI;
         let dist = 5.0 + random.next_float() * 15.0;
         let x = entity.entity.position.x + angle.cos() as f64 * dist as f64;
@@ -993,12 +1088,12 @@ impl Goal for RandomStrollGoal {
         self.last_stroll = 0;
     }
 
-    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn stop(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed /= self.speed_modifier;
         entity.move_control.operation = MoveOperation::Wait;
     }
 
-    fn tick(&mut self, _entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn tick(&mut self, _entity: &mut MobEntity, _context: &mut EntityTickContext) {
         self.last_stroll += 1;
         if self.last_stroll > 200 { // 10 seconds timeout
             // Will be stopped by can_continue_to_use
@@ -1033,25 +1128,25 @@ impl LookAtPlayerGoal {
 }
 
 impl Goal for LookAtPlayerGoal {
-    fn can_use(&self, _entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_use(&self, _entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         // Simplified: always can use if there are players nearby
         true
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
-        self.can_use(entity, level)
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
+        self.can_use(entity, context)
     }
 
-    fn start(&mut self, _entity: &mut MobEntity, level: &mut SimLevel) {
-        self.look_time = 40 + level.rng().next_int_bound(20);
+    fn start(&mut self, _entity: &mut MobEntity, context: &mut EntityTickContext) {
+        self.look_time = 40 + context.rng().next_int_bound(20);
     }
 
-    fn stop(&mut self, _entity: &mut MobEntity, _level: &mut SimLevel) {}
+    fn stop(&mut self, _entity: &mut MobEntity, _context: &mut EntityTickContext) {}
 
-    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         self.look_time -= 1;
         // Look at a random nearby position (simulating looking at player)
-        let mut random = level.rng();
+        let mut random = context.rng();
         let x = entity.entity.position.x + (random.next_float() - 0.5) as f64 * 10.0;
         let y = entity.entity.position.y + entity.entity.eye_height as f64;
         let z = entity.entity.position.z + (random.next_float() - 0.5) as f64 * 10.0;
@@ -1080,21 +1175,21 @@ impl RandomLookAroundGoal {
 }
 
 impl Goal for RandomLookAroundGoal {
-    fn can_use(&self, _entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_use(&self, _entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         true
     }
 
-    fn can_continue_to_use(&self, _entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_continue_to_use(&self, _entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         true
     }
 
-    fn start(&mut self, _entity: &mut MobEntity, _level: &mut SimLevel) {}
+    fn start(&mut self, _entity: &mut MobEntity, _context: &mut EntityTickContext) {}
 
-    fn stop(&mut self, _entity: &mut MobEntity, _level: &mut SimLevel) {}
+    fn stop(&mut self, _entity: &mut MobEntity, _context: &mut EntityTickContext) {}
 
-    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
-        if level.rng().next_int_bound(10) == 0 {
-            let mut random = level.rng();
+    fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
+        if context.rng().next_int_bound(10) == 0 {
+            let mut random = context.rng();
             let yaw = (random.next_float() - 0.5) * 180.0;
             let pitch = (random.next_float() - 0.5) * 90.0;
             entity.entity.yaw += yaw;
@@ -1130,43 +1225,44 @@ impl MeleeAttackGoal {
 }
 
 impl Goal for MeleeAttackGoal {
-    fn can_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.attack_target.is_some()
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_continue_to_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.attack_target.is_some() && entity.attack_time == 0
     }
 
-    fn start(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn start(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed *= self.speed_modifier;
     }
 
-    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn stop(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed /= self.speed_modifier;
         entity.attack_target = None;
     }
 
-    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         if let Some(target_id) = entity.attack_target {
             // Move towards target
-            if let Some(target) = level.get_entity(target_id) {
+            if let Some(target) = context.get_entity(target_id) {
                 entity.move_control.set_wanted_position(
-                    target.entity.position.x,
-                    target.entity.position.y,
-                    target.entity.position.z,
+                    target.position.x,
+                    target.position.y,
+                    target.position.z,
                     entity.speed * self.speed_modifier,
                 );
 
-                // Attack if close enough
-                let dist = entity.entity.distance_to(&target.entity);
+                // Attack if close enough - compute distance directly
+                let dx = entity.entity.position.x - target.position.x;
+                let dy = entity.entity.position.y - target.position.y;
+                let dz = entity.entity.position.z - target.position.z;
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
                 if dist < 2.0 && entity.attack_time == 0 {
                     entity.attack_time = 10; // cooldown
                     entity.swing_time = 8;
-                    // Deal damage - need mutable access
-                    if let Some(target_mut) = level.get_entity_mut(target_id) {
-                        target_mut.hurt(DamageSource::EntityAttack(entity.entity.id), 2.0);
-                    }
+                    // Queue damage to be applied after tick
+                    context.damage_entity(target_id, DamageSource::EntityAttack(entity.entity.id), 2.0);
                 }
             }
         }
@@ -1206,31 +1302,31 @@ impl WaterAvoidingRandomStrollGoal {
 }
 
 impl Goal for WaterAvoidingRandomStrollGoal {
-    fn can_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
+    fn can_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
         if entity.move_control.operation != MoveOperation::Wait {
             return false;
         }
         if entity.entity.in_water {
             return false;
         }
-        level.rng().next_float() < self.chance
+        context.rng().next_float() < self.chance
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
         entity.move_control.operation == MoveOperation::MoveTo && !entity.entity.in_water
     }
 
-    fn start(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    fn start(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         // Generate all random values upfront to avoid borrow conflicts
-        let angle = level.rng().next_float() * 2.0 * std::f32::consts::PI;
-        let dist = 5.0 + level.rng().next_float() * 15.0;
+        let angle = context.rng().next_float() * 2.0 * std::f32::consts::PI;
+        let dist = 5.0 + context.rng().next_float() * 15.0;
         let x = entity.entity.position.x + angle.cos() as f64 * dist as f64;
         let z = entity.entity.position.z + angle.sin() as f64 * dist as f64;
         let y = entity.entity.position.y;
 
         // Check if position is not in water (simplified)
         let block_pos = mclre_world::BlockPos::new(x as i32, y as i32, z as i32);
-        if let Some(block_state) = level.get_block(block_pos) {
+        if let Some(block_state) = context.get_block(block_pos) {
             if block_state != mclre_core::BlockStateId(8)
                 && block_state != mclre_core::BlockStateId(9)
             {
@@ -1247,12 +1343,12 @@ impl Goal for WaterAvoidingRandomStrollGoal {
         }
     }
 
-    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn stop(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed /= self.speed_modifier;
         entity.move_control.operation = MoveOperation::Wait;
     }
 
-    fn tick(&mut self, _entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn tick(&mut self, _entity: &mut MobEntity, _context: &mut EntityTickContext) {
         self.last_stroll += 1;
         if self.last_stroll > 200 {
             // timeout
@@ -1283,46 +1379,49 @@ impl FollowParentGoal {
 }
 
 impl Goal for FollowParentGoal {
-    fn can_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.is_baby
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_continue_to_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.is_baby
     }
 
-    fn start(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn start(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed *= self.speed_modifier;
     }
 
-    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn stop(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.speed /= self.speed_modifier;
     }
 
-    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         // Find nearest adult of same type
         let mut closest = None;
         let mut closest_dist = f64::MAX;
 
-        for other in &level.entities {
-            if other.entity.entity_type == entity.entity.entity_type
-                && !other.is_baby
-                && other.entity.id != entity.entity.id
-            {
-                let dist = entity.entity.distance_to(&other.entity);
+        // Check other mobs
+        for other in context.entities() {
+            if other.entity_type == entity.entity.entity_type {
+                // We need to check if it's an adult - we don't have is_baby in snapshot
+                // For now, skip this check
+                let dx = entity.entity.position.x - other.position.x;
+                let dy = entity.entity.position.y - other.position.y;
+                let dz = entity.entity.position.z - other.position.z;
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
                 if dist < closest_dist && dist < 16.0 {
                     closest_dist = dist;
-                    closest = Some(other.entity.id);
+                    closest = Some(other.id);
                 }
             }
         }
 
         if let Some(parent_id) = closest {
-            if let Some(parent) = level.get_entity(parent_id) {
+            if let Some(parent) = context.get_entity(parent_id) {
                 entity.move_control.set_wanted_position(
-                    parent.entity.position.x,
-                    parent.entity.position.y,
-                    parent.entity.position.z,
+                    parent.position.x,
+                    parent.position.y,
+                    parent.position.z,
                     entity.speed * self.speed_modifier,
                 );
             }
@@ -1351,15 +1450,15 @@ impl HurtByTargetGoal {
 }
 
 impl Goal for HurtByTargetGoal {
-    fn can_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+    fn can_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.last_hurt_time > 0 && entity.last_damage_source.is_some()
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
-        self.can_use(entity, _level)
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
+        self.can_use(entity, context)
     }
 
-    fn start(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    fn start(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         // Set attack target to the entity that hurt us
         if let Some(source) = entity.last_damage_source {
             if let DamageSource::EntityAttack(attacker_id) = source {
@@ -1368,17 +1467,17 @@ impl Goal for HurtByTargetGoal {
         }
     }
 
-    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn stop(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.attack_target = None;
     }
 
-    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+    fn tick(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
         if let Some(target_id) = entity.attack_target {
-            if let Some(target) = level.get_entity(target_id) {
+            if let Some(target) = context.get_entity(target_id) {
                 entity.move_control.set_wanted_position(
-                    target.entity.position.x,
-                    target.entity.position.y,
-                    target.entity.position.z,
+                    target.position.x,
+                    target.position.y,
+                    target.position.z,
                     entity.speed,
                 );
             }
@@ -1409,59 +1508,36 @@ impl NearestAttackableTargetGoal {
 }
 
 impl Goal for NearestAttackableTargetGoal {
-    fn can_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
-        // Find nearest player within range
-        let mut closest = None;
-        let mut closest_dist = f64::MAX;
-
-        for other in &level.entities {
-            if other.entity.entity_type == EntityType::Player {
-                let dist = entity.entity.distance_to(&other.entity);
-                if dist < closest_dist && dist <= self.target_distance {
-                    closest_dist = dist;
-                    closest = Some(other.entity.id);
-                }
-            }
-        }
-
-        closest.is_some()
+    fn can_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
+        // Find nearest player within range using context
+        context.nearest_player(entity.entity.position, self.target_distance).is_some()
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
         if let Some(target_id) = entity.attack_target {
-            if let Some(target) = level.get_entity(target_id) {
-                let dist = entity.entity.distance_to(&target.entity);
-                return dist <= self.target_distance && target.is_alive();
+            if let Some(target) = context.get_entity(target_id) {
+                let dx = entity.entity.position.x - target.position.x;
+                let dy = entity.entity.position.y - target.position.y;
+                let dz = entity.entity.position.z - target.position.z;
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                return dist <= self.target_distance && target.is_alive;
             }
         }
         false
     }
 
-    fn start(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
-        // Find nearest player
-        let mut closest = None;
-        let mut closest_dist = f64::MAX;
-
-        for other in &level.entities {
-            if other.entity.entity_type == EntityType::Player && other.is_alive() {
-                let dist = entity.entity.distance_to(&other.entity);
-                if dist < closest_dist && dist <= self.target_distance {
-                    closest_dist = dist;
-                    closest = Some(other.entity.id);
-                }
-            }
-        }
-
-        if let Some(target_id) = closest {
-            entity.attack_target = Some(target_id);
+    fn start(&mut self, entity: &mut MobEntity, context: &mut EntityTickContext) {
+        // Find nearest player using context helper
+        if let Some(player) = context.nearest_player(entity.entity.position, self.target_distance) {
+            entity.attack_target = Some(player.id);
         }
     }
 
-    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn stop(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
         entity.attack_target = None;
     }
 
-    fn tick(&mut self, _entity: &mut MobEntity, _level: &mut SimLevel) {
+    fn tick(&mut self, _entity: &mut MobEntity, _context: &mut EntityTickContext) {
         // Target is managed by MeleeAttackGoal
     }
 
@@ -1711,7 +1787,7 @@ impl PathFinder {
     /// Find path from entity to target position
     pub fn find_path_to_pos(
         &mut self,
-        level: &SimLevel,
+        context: &EntityTickContext,
         entity: &MobEntity,
         target_x: f64,
         target_y: f64,
@@ -1745,7 +1821,7 @@ impl PathFinder {
         let size_z = (entity.entity.width + 1.0).floor() as i32;
 
         // Find path
-        self.find_path(level, entity, &from, &to, size_x, size_y, size_z, max_dist)
+        self.find_path(context, entity, &from, &to, size_x, size_y, size_z, max_dist)
     }
 
     fn get_or_create_node(&mut self, x: i32, y: i32, z: i32) -> PathNode {
@@ -1765,7 +1841,7 @@ impl PathFinder {
 
     fn find_path(
         &mut self,
-        level: &SimLevel,
+        context: &EntityTickContext,
         entity: &MobEntity,
         from: &PathNode,
         to: &PathNode,
@@ -1816,7 +1892,7 @@ impl PathFinder {
             }
 
             // Get neighbors
-            let neighbor_count = self.get_neighbors(level, &current, size_x, size_y, size_z, &to);
+            let neighbor_count = self.get_neighbors(context, &current, size_x, size_y, size_z, &to);
             for i in 0..neighbor_count {
                 let neighbor = self.neighbors[i].clone();
                 let neighbor_hash = Self::hash_coords(neighbor.x, neighbor.y, neighbor.z);
@@ -1887,7 +1963,7 @@ impl PathFinder {
 
     fn get_neighbors(
         &mut self,
-        level: &SimLevel,
+        context: &EntityTickContext,
         pos: &PathNode,
         size_x: i32,
         size_y: i32,
@@ -1896,7 +1972,7 @@ impl PathFinder {
     ) -> usize {
         self.neighbors.clear();
 
-        let jump_size = if self.is_free(level, pos.x, pos.y + 1, pos.z, size_x, size_y, size_z)
+        let jump_size = if self.is_free(context, pos.x, pos.y + 1, pos.z, size_x, size_y, size_z)
             == PathNodeType::Open
         {
             1
@@ -1913,7 +1989,7 @@ impl PathFinder {
 
         let mut count = 0;
         for (x, y, z) in neighbors_coords {
-            if let Some(node) = self.get_node(level, x, y, z, size_x, size_y, size_z, jump_size) {
+            if let Some(node) = self.get_node(context, x, y, z, size_x, size_y, size_z, jump_size) {
                 if !self
                     .nodes
                     .get(&Self::hash_coords(x, y, z))
@@ -1931,7 +2007,7 @@ impl PathFinder {
 
     fn get_node(
         &mut self,
-        level: &SimLevel,
+        context: &EntityTickContext,
         x: i32,
         y: i32,
         z: i32,
@@ -1940,7 +2016,7 @@ impl PathFinder {
         size_z: i32,
         jump_size: i32,
     ) -> Option<PathNode> {
-        let path_type = self.is_free(level, x, y, z, size_x, size_y, size_z);
+        let path_type = self.is_free(context, x, y, z, size_x, size_y, size_z);
 
         if path_type == PathNodeType::Walkable {
             return Some(self.get_or_create_node(x, y, z));
@@ -1956,7 +2032,7 @@ impl PathFinder {
             && path_type != PathNodeType::Fence
             && path_type != PathNodeType::Trap
         {
-            if self.is_free(level, x, y + jump_size, z, size_x, size_y, size_z)
+            if self.is_free(context, x, y + jump_size, z, size_x, size_y, size_z)
                 == PathNodeType::Open
             {
                 best = Some(self.get_or_create_node(x, y + jump_size, z));
@@ -1970,7 +2046,7 @@ impl PathFinder {
                 if current_y <= 0 {
                     return None;
                 }
-                let cost = self.is_free(level, x, current_y - 1, z, size_x, size_y, size_z);
+                let cost = self.is_free(context, x, current_y - 1, z, size_x, size_y, size_z);
                 if self.avoid_water && cost == PathNodeType::Water {
                     return None;
                 }
@@ -1996,7 +2072,7 @@ impl PathFinder {
 
     fn is_free(
         &self,
-        level: &SimLevel,
+        context: &EntityTickContext,
         x: i32,
         y: i32,
         z: i32,
@@ -2012,7 +2088,7 @@ impl PathFinder {
                     let by = y + dy;
                     let bz = z + dz;
 
-                    if let Some(block) = level.get_block(mclre_world::BlockPos::new(bx, by, bz)) {
+                    if let Some(block) = context.get_block(mclre_world::BlockPos::new(bx, by, bz)) {
                         if block == mclre_core::BlockStateId(0) {
                             continue; // Air
                         }
@@ -2108,7 +2184,7 @@ impl PathNavigation {
 
     pub fn move_to_pos(
         &mut self,
-        level: &mut SimLevel,
+        context: &mut EntityTickContext,
         entity: &mut MobEntity,
         x: f64,
         y: f64,
@@ -2116,18 +2192,18 @@ impl PathNavigation {
     ) -> bool {
         self.path = self
             .path_finder
-            .find_path_to_pos(level, entity, x, y, z, self.max_dist);
+            .find_path_to_pos(context, entity, x, y, z, self.max_dist);
         self.path.is_some()
     }
 
     pub fn move_to_entity(
         &mut self,
-        level: &mut SimLevel,
+        context: &mut EntityTickContext,
         entity: &mut MobEntity,
         target: &MobEntity,
     ) -> bool {
         self.move_to_pos(
-            level,
+            context,
             entity,
             target.entity.position.x,
             target.entity.position.y,
@@ -2135,7 +2211,7 @@ impl PathNavigation {
         )
     }
 
-    pub fn tick(&mut self, level: &mut SimLevel, entity: &mut MobEntity) {
+    pub fn tick(&mut self, context: &mut EntityTickContext, entity: &mut MobEntity) {
         if let Some(path) = &mut self.path {
             if path.is_empty() {
                 self.path = None;
@@ -2209,13 +2285,13 @@ impl Sensing {
         Self::default()
     }
 
-    pub fn tick(&mut self, entity: &MobEntity, level: &SimLevel) {
+    pub fn tick(&mut self, entity: &MobEntity, context: &EntityTickContext) {
         // Simplified: just clear and re-scan
         self.seen_entities.clear();
         self.unseen_entities.clear();
 
         // In a real implementation, this would scan nearby entities
-        // and determine which ones are visible
+        // and determine which ones are visible using context.entities() and context.players()
     }
 }
 
@@ -2369,7 +2445,7 @@ impl MobEntity {
         // Drop loot would happen here
     }
 
-    pub fn tick(&mut self, level: &mut SimLevel) {
+    pub fn tick(&mut self, context: &mut EntityTickContext) {
         self.entity.tick();
 
         if self.attack_time > 0 {
@@ -2382,24 +2458,24 @@ impl MobEntity {
             self.last_hurt_time -= 1;
         }
 
-        self.move_control.tick(&mut self.entity, level);
+        self.move_control.tick(&mut self.entity, context);
         self.jump_control.tick(&mut self.entity);
 
         // Tick selectors and sensing - use separate scopes with mem::replace to avoid borrow conflicts
         {
             let mut goal_selector = std::mem::replace(&mut self.goal_selector, GoalSelector::new());
-            goal_selector.tick(self, level);
+            goal_selector.tick(self, context);
             self.goal_selector = goal_selector;
         }
         {
             let mut target_selector =
                 std::mem::replace(&mut self.target_selector, GoalSelector::new());
-            target_selector.tick(self, level);
+            target_selector.tick(self, context);
             self.target_selector = target_selector;
         }
         {
             let mut sensing = std::mem::replace(&mut self.sensing, Sensing::new());
-            sensing.tick(self, level);
+            sensing.tick(self, context);
             self.sensing = sensing;
         }
 
@@ -2449,8 +2525,8 @@ impl MobEntity {
         }
     }
 
-    /// Tick with access to SimLevel for block lookups (uses level.world_ref internally).
-    pub fn tick_with_world(&mut self, level: &mut SimLevel) {
+    /// Tick with access to EntityTickContext for block lookups.
+    pub fn tick_with_world(&mut self, context: &mut EntityTickContext) {
         self.entity.tick();
 
         if self.attack_time > 0 {
@@ -2463,24 +2539,24 @@ impl MobEntity {
             self.last_hurt_time -= 1;
         }
 
-        self.move_control.tick(&mut self.entity, level);
+        self.move_control.tick(&mut self.entity, context);
         self.jump_control.tick(&mut self.entity);
 
         // Tick selectors and sensing - use separate scopes with mem::replace to avoid borrow conflicts
         {
             let mut goal_selector = std::mem::replace(&mut self.goal_selector, GoalSelector::new());
-            goal_selector.tick_with_world(self, level);
+            goal_selector.tick(self, context);
             self.goal_selector = goal_selector;
         }
         {
             let mut target_selector =
                 std::mem::replace(&mut self.target_selector, GoalSelector::new());
-            target_selector.tick_with_world(self, level);
+            target_selector.tick(self, context);
             self.target_selector = target_selector;
         }
         {
             let mut sensing = std::mem::replace(&mut self.sensing, Sensing::new());
-            sensing.tick(self, level);
+            sensing.tick(self, context);
             self.sensing = sensing;
         }
 

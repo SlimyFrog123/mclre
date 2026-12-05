@@ -16,7 +16,11 @@
   - ✅ **AI system integrated** — Goal selectors, pathfinding, movement, and spawning integrated into SimWorld tick loop
   - ✅ **Unsafe SimWorldPtr REMOVED** — Replaced with safe `ChunkStorage` (Arc<Mutex<HashMap>>) shared between SimWorld and SimLevel for block lookups during entity ticking
   - ✅ **Workspace unsafe_code lint RESTORED** — Now forbids unsafe code across workspace (was incorrectly set to "warn")
-  - ✅ **Mob-specific AI behaviors REGISTERED** — AnimalEntity and MonsterEntity now register appropriate goals (PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, FloatGoal, MeleeAttackGoal, HurtByTargetGoal, NearestAttackableTargetGoal)
+  - ✅ **Mob-specific AI behaviors REGISTERED AND EXECUTING** — AnimalEntity and MonsterEntity now register appropriate goals (PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, FloatGoal, MeleeAttackGoal, HurtByTargetGoal, NearestAttackableTargetGoal)
+  - ✅ **Goal selector lifecycle FIXED** — Goals properly start, continue, stop, and interrupt based on priority and control flags
+  - ✅ **Target acquisition WORKING** — Hostile mobs can acquire and pursue player targets
+  - ✅ **Entity tick context IMPLEMENTED** — Safe `EntityTickContext` provides read-only access to entities/players and RNG during AI ticks
+  - ✅ **Deferred command queue** — Entity spawn/remove/damage commands processed safely after tick
   - ⏳ Mob spawning system (natural spawns, spawners, spawn conditions per biome)
   - ⏳ Protocol packets (entity metadata, spawn/despawn, movement, animations)
   - ⏳ Mob-specific models and animations

@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 /// This allows SimWorld and SimLevel to share access to chunk data without unsafe pointers.
 pub type ChunkStorage = Arc<Mutex<std::collections::HashMap<mclre_world::ChunkPos, mclre_world::ChunkColumn>>>;
 
-use mclre_core::mth::Vec3;
+use mclre_core::mth::{AABB, Vec3};
 use mclre_core::{BlockId, BlockStateId, GameRandom, Identifier};
 use mclre_identity::PlayerIdentity;
 use crate::entity::SimLevel;
@@ -291,8 +291,49 @@ impl SimWorld {
         // Tick all mob entities (includes goal selectors, pathfinding, movement)
         // Pass chunk storage for block lookups during pathfinding
         let chunk_storage = self.chunks.clone();
+        
+        // Extract player snapshots before mutably borrowing entity_level
+        let player_snapshots: Vec<crate::entity::PlayerSnapshot> = {
+            let mut snapshots = Vec::new();
+            let mut query = self.ecs_world.query::<&SimPlayer>();
+            for player in query.iter(&self.ecs_world) {
+                if player.health > 0.0 {
+                    let w = 0.6 / 2.0;
+                    let min = Vec3::new(
+                        (player.position.x - w) as f64,
+                        player.position.y as f64,
+                        (player.position.z - w) as f64,
+                    );
+                    let max = Vec3::new(
+                        (player.position.x + w) as f64,
+                        (player.position.y + 1.8) as f64,
+                        (player.position.z + w) as f64,
+                    );
+                    let bounding_box = AABB::new(min, max);
+                    
+                    snapshots.push(crate::entity::PlayerSnapshot {
+                        id: player.entity_id,
+                        position: Vec3::new(player.position.x as f64, player.position.y as f64, player.position.z as f64),
+                        bounding_box,
+                        health: player.health,
+                        max_health: 20.0,
+                        is_alive: player.health > 0.0,
+                        game_mode: player.gamemode,
+                        yaw: player.yaw,
+                        pitch: player.pitch,
+                        on_ground: player.on_ground,
+                        width: 0.6,
+                        height: 1.8,
+                        eye_height: 1.62,
+                    });
+                }
+            }
+            snapshots
+        };
+        
         let entity_level = &mut self.entity_level;
-        run_ai_impl(entity_level, chunk_storage);
+        let chunk_storage = self.chunks.clone();
+        run_ai_impl(entity_level, chunk_storage, player_snapshots);
         Ok(())
     }
 
@@ -516,20 +557,75 @@ impl SimWorld {
     }
 }
 
+use crate::entity::{EntitySnapshot, EntityTickContext, PlayerSnapshot};
+
 /// Standalone function to run entity AI, avoiding borrow conflicts with SimWorld.
-fn run_ai_impl(entity_level: &mut SimLevel, chunk_storage: ChunkStorage) {
-    // Set chunk storage reference for block lookups during ticking
-    entity_level.set_chunk_storage(chunk_storage);
-    
+fn run_ai_impl(entity_level: &mut SimLevel, chunk_storage: ChunkStorage, player_snapshots: Vec<PlayerSnapshot>) {
+    // Create entity snapshots for AI queries
+    let entity_snapshots: Vec<EntitySnapshot> = entity_level
+        .entities
+        .iter()
+        .map(|e| EntitySnapshot {
+            id: e.entity.id,
+            entity_type: e.entity.entity_type,
+            position: e.entity.position,
+            velocity: e.entity.velocity,
+            bounding_box: e.entity.bounding_box,
+            health: e.health,
+            max_health: e.max_health,
+            is_alive: e.is_alive(),
+            yaw: e.entity.yaw,
+            pitch: e.entity.pitch,
+            on_ground: e.entity.on_ground,
+            width: e.entity.width,
+            height: e.entity.height,
+            eye_height: e.entity.eye_height,
+        })
+        .collect();
+
+    // Create context
+    let mut context = EntityTickContext::new(
+        entity_snapshots,
+        player_snapshots,
+        Some(&chunk_storage),
+        &mut entity_level.rng,
+    );
+
     // Update all entities - extract, tick, and reinsert to avoid borrow conflicts
     let mut entities = std::mem::take(&mut entity_level.entities);
     for entity in &mut entities {
-        entity.tick_with_world(entity_level);
+        entity.tick_with_world(&mut context);
     }
+    
+    // Extract deferred commands and drop context to release the rng borrow
+    let deferred_commands = std::mem::take(&mut context.deferred_commands);
+    drop(context);
+    
+    // Process deferred commands
+    for cmd in deferred_commands {
+        match cmd {
+            crate::entity::EntityCommand::SpawnEntity(entity) => {
+                entity_level.add_entity(entity);
+            }
+            crate::entity::EntityCommand::RemoveEntity(id) => {
+                entity_level.remove_entity(id);
+            }
+            crate::entity::EntityCommand::UpdatePosition { id, position } => {
+                if let Some(e) = entity_level.get_entity_mut(id) {
+                    e.entity.set_position(position);
+                }
+            }
+            crate::entity::EntityCommand::DamageEntity { id, source, amount } => {
+                if let Some(e) = entity_level.get_entity_mut(id) {
+                    e.hurt(source, amount);
+                }
+            }
+        }
+    }
+    
     entity_level.entities = entities;
     entity_level.entities.retain(|e| e.is_alive());
     entity_level.tick_spawning();
-    entity_level.clear_chunk_storage();
 }
 
 /// Simulation runner that manages the fixed timestep loop.
