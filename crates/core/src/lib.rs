@@ -5,6 +5,7 @@
 //! and [`AABB`]), [`registry`], [`block_state`], and [`nbt`].
 
 pub mod block_state;
+pub mod entity_type;
 pub mod identifier;
 pub mod mth;
 pub mod nbt;
@@ -15,6 +16,7 @@ pub use block_state::{
     BlockId, BlockProperties, BlockStateId, BlockStateModel, ItemId, PropertyDefinition,
     PropertyValue, StateError,
 };
+pub use entity_type::EntityType;
 pub use identifier::{DEFAULT_NAMESPACE, Identifier, InternedStr, ParseError};
 pub use mth::{AABB, Mth, Vec3};
 pub use random::{CosmeticRandom, GameRandom};

@@ -1,7 +1,7 @@
 //! Biome definitions matching LCE reference
 
 use crate::layer::{GeneratorType, Layer};
-use mclre_core::GameRandom;
+use mclre_core::{GameRandom, EntityType};
 
 /// Biome IDs matching LCE reference
 #[repr(u8)]
@@ -85,8 +85,28 @@ impl std::fmt::Display for BiomeId {
     }
 }
 
-/// Biome properties
+/// Mob spawn entry for biomes (matching LCE reference)
 #[derive(Debug, Clone, Copy)]
+pub struct BiomeSpawnEntry {
+    pub entity_type: EntityType,
+    pub weight: i32,
+    pub min_count: i32,
+    pub max_count: i32,
+}
+
+impl BiomeSpawnEntry {
+    pub fn new(entity_type: EntityType, weight: i32, min_count: i32, max_count: i32) -> Self {
+        Self {
+            entity_type,
+            weight,
+            min_count,
+            max_count,
+        }
+    }
+}
+
+/// Biome properties
+#[derive(Debug, Clone)]
 pub struct Biome {
     pub id: BiomeId,
     pub name: &'static str,
@@ -113,6 +133,12 @@ pub struct Biome {
     pub waterlily_count: i32,
     pub huge_mushrooms: i32,
     pub liquids: bool,
+    // Mob spawn data (matching LCE reference)
+    pub spawn_creatures: Vec<BiomeSpawnEntry>,
+    pub spawn_monsters: Vec<BiomeSpawnEntry>,
+    pub spawn_ambient: Vec<BiomeSpawnEntry>,
+    pub spawn_water_creatures: Vec<BiomeSpawnEntry>,
+    pub spawn_water_ambient: Vec<BiomeSpawnEntry>,
 }
 
 impl Biome {
@@ -143,6 +169,12 @@ impl Biome {
             waterlily_count: 0,
             huge_mushrooms: 0,
             liquids: true,
+            // Default spawn data (empty, will be configured in register_all)
+            spawn_creatures: Vec::new(),
+            spawn_monsters: Vec::new(),
+            spawn_ambient: Vec::new(),
+            spawn_water_creatures: Vec::new(),
+            spawn_water_ambient: Vec::new(),
         }
     }
     pub fn get_temperature(&self) -> f32 {
@@ -170,13 +202,19 @@ impl BiomeRegistry {
             biomes: std::array::from_fn(|_| None),
         };
         r.register_all();
+        r.configure_spawn_data();
         r
     }
-    fn register(&mut self, biome: Biome) {
-        self.biomes[biome.id as usize] = Some(biome);
+    fn register(&mut self, biome: Biome) -> &mut Biome {
+        let id = biome.id as usize;
+        self.biomes[id] = Some(biome);
+        self.biomes[id].as_mut().unwrap()
     }
     fn get(&self, id: BiomeId) -> Option<&Biome> {
         self.biomes[id as usize].as_ref()
+    }
+    fn get_mut(&mut self, id: BiomeId) -> Option<&mut Biome> {
+        self.biomes[id as usize].as_mut()
     }
     fn register_all(&mut self) {
         // Register all 23 biomes from LCE reference
@@ -805,6 +843,132 @@ impl BiomeRegistry {
             0,
             true,
         );
+    }
+    
+    /// Configure mob spawn data for all biomes after registration
+    fn configure_spawn_data(&mut self) {
+        use mclre_core::EntityType;
+        
+        // Common spawn entries (matching LCE reference)
+        let sheep = BiomeSpawnEntry::new(EntityType::Sheep, 12, 4, 4);
+        let pig = BiomeSpawnEntry::new(EntityType::Pig, 10, 4, 4);
+        let cow = BiomeSpawnEntry::new(EntityType::Cow, 8, 4, 4);
+        let chicken = BiomeSpawnEntry::new(EntityType::Chicken, 10, 4, 4);
+        let wolf = BiomeSpawnEntry::new(EntityType::Wolf, 5, 4, 4);
+        let squid = BiomeSpawnEntry::new(EntityType::Squid, 10, 1, 4);
+        let bat = BiomeSpawnEntry::new(EntityType::Bat, 10, 8, 8);
+        
+        let zombie = BiomeSpawnEntry::new(EntityType::Zombie, 100, 4, 4);
+        let creeper = BiomeSpawnEntry::new(EntityType::Creeper, 100, 1, 4);
+        let skeleton = BiomeSpawnEntry::new(EntityType::Skeleton, 100, 1, 4);
+        let spider = BiomeSpawnEntry::new(EntityType::Spider, 100, 1, 4);
+        let enderman = BiomeSpawnEntry::new(EntityType::Enderman, 10, 1, 4);
+        let slime = BiomeSpawnEntry::new(EntityType::Slime, 50, 1, 4);
+        let witch = BiomeSpawnEntry::new(EntityType::Witch, 5, 1, 1);
+        
+        let ghast = BiomeSpawnEntry::new(EntityType::Ghast, 50, 4, 4);
+        let zombie_pigman = BiomeSpawnEntry::new(EntityType::ZombiePigman, 100, 4, 4);
+        let magma_cube = BiomeSpawnEntry::new(EntityType::MagmaCube, 1, 4, 4);
+        
+        // Configure spawn data for each biome
+        if let Some(biome) = self.biomes[BiomeId::Ocean as usize].as_mut() {
+            biome.spawn_water_creatures = vec![squid];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Plains as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Desert as usize].as_mut() {
+            biome.spawn_creatures = vec![cow, pig, sheep, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::ExtremeHills as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Forest as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Taiga as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken, wolf];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Swampland as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::River as usize].as_mut() {
+            biome.spawn_water_creatures = vec![squid];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Hell as usize].as_mut() {
+            biome.spawn_monsters = vec![ghast, zombie_pigman, magma_cube];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Sky as usize].as_mut() {
+            // No spawns in The End (except dragon which is a boss)
+        }
+        if let Some(biome) = self.biomes[BiomeId::FrozenOcean as usize].as_mut() {
+            biome.spawn_water_creatures = vec![squid];
+        }
+        if let Some(biome) = self.biomes[BiomeId::FrozenRiver as usize].as_mut() {
+            biome.spawn_water_creatures = vec![squid];
+        }
+        if let Some(biome) = self.biomes[BiomeId::IcePlains as usize].as_mut() {
+            biome.spawn_creatures = vec![];
+            biome.spawn_monsters = vec![];
+        }
+        if let Some(biome) = self.biomes[BiomeId::IceMountains as usize].as_mut() {
+            biome.spawn_creatures = vec![];
+            biome.spawn_monsters = vec![];
+        }
+        if let Some(biome) = self.biomes[BiomeId::MushroomIsland as usize].as_mut() {
+            biome.spawn_creatures = vec![];
+            biome.spawn_monsters = vec![];
+        }
+        if let Some(biome) = self.biomes[BiomeId::MushroomIslandShore as usize].as_mut() {
+            biome.spawn_creatures = vec![];
+            biome.spawn_monsters = vec![];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Beach as usize].as_mut() {
+            biome.spawn_creatures = vec![];
+            biome.spawn_monsters = vec![];
+        }
+        if let Some(biome) = self.biomes[BiomeId::DesertHills as usize].as_mut() {
+            biome.spawn_creatures = vec![cow, pig, sheep, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::ForestHills as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::TaigaHills as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken, wolf];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::SmallExtremeHills as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::Jungle as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
+        if let Some(biome) = self.biomes[BiomeId::JungleHills as usize].as_mut() {
+            biome.spawn_creatures = vec![sheep, pig, cow, chicken];
+            biome.spawn_monsters = vec![zombie, creeper, skeleton, spider, enderman, slime, witch];
+            biome.spawn_ambient = vec![bat];
+        }
     }
 }
 

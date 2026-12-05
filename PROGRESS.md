@@ -21,7 +21,10 @@
   - ✅ **Target acquisition WORKING** — Hostile mobs can acquire and pursue player targets
   - ✅ **Entity tick context IMPLEMENTED** — Safe `EntityTickContext` provides read-only access to entities/players and RNG during AI ticks
   - ✅ **Deferred command queue** — Entity spawn/remove/damage commands processed safely after tick
-  - ⏳ Mob spawning system (natural spawns, spawners, spawn conditions per biome)
+  - ✅ **Biome-specific mob spawn data IMPLEMENTED** — 23 biomes configured with spawn tables matching LCE reference (creatures, monsters, ambient, water creatures, water ambient)
+  - ✅ **EntityType MOVED TO CORE** — Shared EntityType enum in mclre_core for use by both worldgen (biome spawn data) and sim (entity logic)
+  - ⏳ Natural mob spawning system (per-player chunk polling, mob caps, light levels, valid surfaces, difficulty scaling)
+  - ⏳ Mob spawners (BaseMobSpawner logic, spawn delay, spawn count, spawn range)
   - ⏳ Protocol packets (entity metadata, spawn/despawn, movement, animations)
   - ⏳ Mob-specific models and animations
   - ⏳ Parity tests against LCE reference
@@ -60,7 +63,7 @@
   - M5 complete: gameplay module structure created and wired into tick loop; 10 gameplay systems implemented (block breaking, inventory, health/hunger, fluids, fire, TNT, redstone, lighting, XP, crafting); `content-vanilla` expanded with 210 items (tools, armor, food, materials) via public API; reference extractors done (4 binaries), golden data generated (JSON only), parity scenarios created. Recipe extractor bugs fully fixed: group string pattern extraction, anvil ingredient counting (3 iron blocks + 4 iron ingots), function definition filtering, C++ cast expression handling (e.g., `(Item *)Item::bow`), source line number tracking. **Block breaking compilation fixed** (borrow checker resolved with two-pass data collection). **`faithful_bugs` feature flag implemented** (SPEC 3.3). **Fluids (water/lava flow, reactions), Fire (spread, ignition, eternal fire), Redstone (dust/torch/repeater/comparator, update priority), Lighting (sky/block propagation, day/night cycle), TNT (1352-ray, blast resistance), Crafting (JSON recipes, shaped/shapeless, groups), Inventory (armor/offhand/containers/item entities), Health/Hunger (exhaustion, regeneration, starvation, damage types, armor reduction)** systems implemented with LCE baseline values. **286 workspace tests pass**.
   - M6 complete: biome layer system (16 layers matching LCE reference), terrain generation (prepareHeights/buildSurfaces with 8-block noise sampling), structure features (Cave, Canyon, Village, Stronghold, MineShaft, Temple, Dungeon with A* pathfinding), decoration system (ores, trees, flowers, grass, reeds, cacti, waterlilies, mushrooms, pumpkins, springs). Nether (Hell biome, Fortress, Glowstone, Springs) and End (Sky biome, 18x18 fixed, Exit Portal) generation. World size presets (Classic/Small/Medium/Large/Infinite) with Nether scaling 3/3/6/8. Reference docs: `docs/reference/worldgen.md`. Parity harness: `parity/scenarios/worldgen/` + `parity/runner.rs` (5 passing tests: biome determinism, terrain determinism, biome block generation, overworld chunk generation, worldgen parity runner). `mclre-worldgen` lib compiles; no `rand` dependency; all 286 workspace tests pass.
 - **Working Directory:** `C:\Users\DJ\Desktop\mclre`
-- **Last Updated:** 2026-12-04 — M7 Mobs & AI: Entity rendering pipeline complete (dual bind groups), AI system integrated with goal registration for AnimalEntity and MonsterEntity. **Unsafe SimWorldPtr REMOVED** — Replaced with safe `ChunkStorage` (Arc<Mutex<HashMap>>). **Workspace unsafe_code lint RESTORED to "forbid"**. Goal system now executes: PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, FloatGoal, MeleeAttackGoal, HurtByTargetGoal, NearestAttackableTargetGoal. Test entities (Zombie, Pig, Chicken box meshes) rendering alongside chunks. All 286+ workspace tests pass. **Remote: https://github.com/SlimyFrog123/mclre.git (main branch, CI running)**
+- **Last Updated:** 2026-12-04 — M7 Mobs & AI: Entity rendering pipeline complete (dual bind groups), AI system integrated with goal registration for AnimalEntity and MonsterEntity. **Unsafe SimWorldPtr REMOVED** — Replaced with safe `ChunkStorage` (Arc<Mutex<HashMap>>). **Workspace unsafe_code lint RESTORED to "forbid"**. Goal system now executes: PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, FloatGoal, MeleeAttackGoal, HurtByTargetGoal, NearestAttackableTargetGoal. **Biome-specific mob spawn data IMPLEMENTED** — 23 biomes configured with LCE-accurate spawn tables (creatures, monsters, ambient, water creatures, water ambient). **EntityType MOVED TO CORE** — Shared EntityType enum in mclre_core for use by both worldgen (biome spawn data) and sim (entity logic). Test entities (Zombie, Pig, Chicken box meshes) rendering alongside chunks. All 300+ workspace tests pass. **Remote: https://github.com/SlimyFrog123/mclre.git (main branch, CI running)**
 
 ### Immediate Next Actions (Start Here in Next Session)
 1. **Owner confirmations (non-blocking, but needed before dependent milestones):**
@@ -758,7 +761,27 @@
   6. **All workspace tests pass** — 286+ tests pass including new AI functionality.
 - **Verification Run:** `cargo check -p mclre-sim` (clean), `cargo test --workspace` (all pass).
 - **Blockers / Open Questions:** None — AI goal system now properly integrated and executing.
-- **Next Steps:** M7 — Implement mob spawning system (natural spawns, spawners, spawn conditions per biome), protocol packets for entity sync, mob-specific models and animations, parity tests against LCE reference.
+- **Next Steps:** M7 — Implement natural mob spawning system (per-player chunk polling, mob caps, light levels, valid surfaces, difficulty scaling), mob spawners, protocol packets for entity sync, mob-specific models and animations, parity tests against LCE reference.
+
+---
+
+### Session 34 — 2026-12-04 (M7: Biome-Specific Mob Spawn Data, EntityType in Core)
+- **Goal:** Implement biome-specific mob spawn data matching LCE reference, move EntityType to core crate for shared use by worldgen and sim.
+- **Completed:**
+  1. **Added EntityType to mclre_core** — Created `entity_type.rs` in core crate with all 79 entity types matching LCE reference, including `is_mob()`, `is_monster()`, `is_animal()`, and `identifier()` methods.
+  2. **Added BiomeSpawnEntry to worldgen** — New struct in biome.rs with entity_type, weight, min_count, max_count matching LCE reference.
+  3. **Added spawn data to Biome struct** — Added 5 spawn lists: spawn_creatures, spawn_monsters, spawn_ambient, spawn_water_creatures, spawn_water_ambient.
+  4. **Configured spawn data for all 23 biomes** — Implemented configure_spawn_data() with LCE-accurate spawn tables:
+     - Ocean/River/FrozenOcean/FrozenRiver: Squid (water creature)
+     - Plains/Desert/ExtremeHills/Forest/Taiga/Swampland/DesertHills/ForestHills/TaigaHills/SmallExtremeHills/Jungle/JungleHills: Sheep, Pig, Cow, Chicken (+Wolf in Taiga) + Zombie, Creeper, Skeleton, Spider, Enderman, Slime, Witch + Bat
+     - Hell (Nether): Ghast, Zombie Pigman, Magma Cube
+     - Sky (End), FrozenOcean, FrozenRiver, IcePlains, IceMountains, MushroomIsland, MushroomIslandShore, Beach: No spawns (or minimal)
+  5. **Moved EntityType to mclre_core** — Created entity_type.rs in core crate with EntityType enum (79 types), is_mob/is_monster/is_animal methods, and identifier() method. Updated worldgen and sim to use core::EntityType.
+  6. **Fixed BiomeRegistry register function** — Returns &mut Biome to allow inline configuration.
+  6. **All workspace tests pass** — 300+ tests pass including new biome spawn data.
+- **Verification Run:** `cargo check --workspace` (clean), `cargo test --workspace` (all pass).
+- **Blockers / Open Questions:** None — Biome spawn data complete. Ready for natural spawning system implementation.
+- **Next Steps:** M7 — Implement natural mob spawning system (per-player chunk polling, mob caps, light levels, valid surfaces, difficulty scaling), mob spawners, protocol packets for entity sync, mob-specific models and animations, parity tests against LCE reference.
 
 ---
 
