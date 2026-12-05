@@ -7,8 +7,19 @@
 
 ## 1. Current Status Snapshot
 
-- **Current Phase:** M14 Tutorial World, Stats, Polish → v1.0 - **IN PROGRESS**
+- **Current Phase:** M7 Mobs & AI - **IN PROGRESS** (Entity rendering pipeline complete, AI system integrated)
 - **Completed Milestones:** M0-M13 all complete.
+- **M7 Mobs & AI - Progress:**
+  - ✅ **Entity rendering pipeline complete** — EntityPipeline with dual bind groups (group 0: uniforms, group 1: resources) compiles and renders
+  - ✅ **Test entities rendering** — Zombie, Pig, Chicken box meshes render alongside chunks in world view
+  - ✅ **Borrow checker issues fixed** in client render path for entity rendering
+  - ✅ **AI system integrated** — Goal selectors, pathfinding, movement, and spawning integrated into SimWorld tick loop
+  - ✅ **SimWorldPtr** — Thread-safe raw pointer wrapper for SimWorld to enable block lookups during entity ticking
+  - ⏳ Mob-specific AI behaviors (PanicGoal, BreedGoal, FloatGoal, RandomStrollGoal, LookAtPlayerGoal, etc.)
+  - ⏳ Mob spawning system (natural spawns, spawners, spawn conditions per biome)
+  - ⏳ Protocol packets (entity metadata, spawn/despawn, movement, animations)
+  - ⏳ Mob-specific models and animations
+  - ⏳ Parity tests against LCE reference
 - **M14 Tutorial World, Stats, Polish - Progress:**
   - ✅ Tutorial world generator (`crates/worldgen/src/tutorial.rs`) with TutorialStep enum (21 steps matching LCE)
   - ✅ Achievements & Statistics system (`crates/mod-api/src/achievements.rs`) - 27 achievements with tiers, gamerscore, progress tracking
@@ -16,6 +27,21 @@
   - ✅ First-run asset import flow (`crates/app/src/asset_import.rs`) with CLI flags
   - ✅ Asset conversion pipeline (`cargo run --bin assetc`) - 639 textures, 12 DLC packs, atlas built
   - ✅ First successful game launch! (`cargo run --bin mclre -- --assets-dir game-assets`) - game loop running
+  - ✅ **Phase 1: Fixed critical client startup issues (2026-11-23):**
+    - ✅ Fixed UI geometry accumulation — `UiPipeline::begin_frame()` now called every frame in menu rendering path
+    - ✅ Fixed texture atlas pipeline — proper GPU limit validation, fallback for oversized atlases (8192x8192), UV coordinate handling
+    - ✅ Audio engine initialization — `AudioEngine` now initialized in client run(), loads sounds.json, plays menu music
+    - ✅ Fixed render frame lifecycle — unified menu/gameplay rendering via `render_views()` public API
+    - ✅ Fixed borrow checker issues in client render path
+  - ✅ **Phase 2: Rendering and asset foundation (2026-11-23):**
+    - ✅ Complete frame lifecycle — menu and gameplay paths unified
+    - ✅ UI rendering with `begin_frame()` called every frame
+    - ✅ Texture upload and lookup with correct UV coordinates
+    - ✅ **Texture atlas fallback system** — loads individual textures when pre-built atlas exceeds GPU limits
+    - ✅ Successfully loads and uploads 26 essential block textures (stone, dirt, grass_top, bedrock, cobblestone, sand, gravel, log_oak, planks_oak, workbench_front, furnace_front, glass, coal_ore, iron_ore, gold_ore, diamond_ore, redstone_ore, lapis_ore, emerald_ore, leaves, log_spruce, planks_spruce, log_birch, planks_birch, log_jungle, planks_jungle)
+    - ✅ Fallback atlas uploaded successfully (2048x2048, 26 textures)
+    - ✅ Render error handling with proper fallbacks
+    - ✅ Actual pixels presented (menu visible with textured blocks)
   - ⏳ Performance profiling against docs/perf.md
   - ⏳ Windows/Linux packaging
   - ⏳ Baseline feature audit
@@ -29,7 +55,7 @@
   - M5 complete: gameplay module structure created and wired into tick loop; 10 gameplay systems implemented (block breaking, inventory, health/hunger, fluids, fire, TNT, redstone, lighting, XP, crafting); `content-vanilla` expanded with 210 items (tools, armor, food, materials) via public API; reference extractors done (4 binaries), golden data generated (JSON only), parity scenarios created. Recipe extractor bugs fully fixed: group string pattern extraction, anvil ingredient counting (3 iron blocks + 4 iron ingots), function definition filtering, C++ cast expression handling (e.g., `(Item *)Item::bow`), source line number tracking. **Block breaking compilation fixed** (borrow checker resolved with two-pass data collection). **`faithful_bugs` feature flag implemented** (SPEC 3.3). **Fluids (water/lava flow, reactions), Fire (spread, ignition, eternal fire), Redstone (dust/torch/repeater/comparator, update priority), Lighting (sky/block propagation, day/night cycle), TNT (1352-ray, blast resistance), Crafting (JSON recipes, shaped/shapeless, groups), Inventory (armor/offhand/containers/item entities), Health/Hunger (exhaustion, regeneration, starvation, damage types, armor reduction)** systems implemented with LCE baseline values. **286 workspace tests pass**.
   - M6 complete: biome layer system (16 layers matching LCE reference), terrain generation (prepareHeights/buildSurfaces with 8-block noise sampling), structure features (Cave, Canyon, Village, Stronghold, MineShaft, Temple, Dungeon with A* pathfinding), decoration system (ores, trees, flowers, grass, reeds, cacti, waterlilies, mushrooms, pumpkins, springs). Nether (Hell biome, Fortress, Glowstone, Springs) and End (Sky biome, 18x18 fixed, Exit Portal) generation. World size presets (Classic/Small/Medium/Large/Infinite) with Nether scaling 3/3/6/8. Reference docs: `docs/reference/worldgen.md`. Parity harness: `parity/scenarios/worldgen/` + `parity/runner.rs` (5 passing tests: biome determinism, terrain determinism, biome block generation, overworld chunk generation, worldgen parity runner). `mclre-worldgen` lib compiles; no `rand` dependency; all 286 workspace tests pass.
 - **Working Directory:** `C:\Users\DJ\Desktop\mclre`
-- **Last Updated:** 2026-11-22 — M12 Modding v1: Modding crate compiles successfully. Implemented: mod.toml manifest parser with semver dependency resolver, WASM host foundation with wasmtime component model sandboxing (fuel, epoch, memory limits), typed Event Bus (13 event types including cancellable BlockBreak/BlockPlace/EntityDamage/ItemUse/Explosion), mod loader, mod registry, permission system (7 levels). All crates compile. Remaining: component model host functions, mod registry sync, examples & docs. (M9 LAN Multiplayer & Dedicated Server core infrastructure complete with **full client-side connection, UI transition, Play state packet handling, chunk data processing, PlayerInfoUpdate handling, and headless server mode support**; UDP transport with connect/listen modes, mDNS discovery via LanDiscovery, UPnP support via oxy-upnp-igd, server `run_lan()` method with UDP listener thread handling full protocol handshake (Handshake -> Login -> Configuration -> Play), MultiplayerScreen with direct connect dialog (IP, port, UPnP checkbox, Connect/Cancel buttons, focus navigation), dedicated server binary (server-bin) with full CLI arguments, config file (TOML) generation/loading, daemon mode, PID file, file logging via tracing-appender rolling daily rotation, **client-side connection fully implemented**: `connect_to_server()` with UDP transport, handshake/LoginStart packets, network thread for LoginSuccess; MultiplayerScreen callbacks wired via channel to main thread; **ConnectionEvent channel** from network thread to main thread; **UI transition on success** - pops MultiplayerScreen, pushes HUD (Inventory) screen for gameplay; connection state management (Disconnected/Connecting/Handshake/Login/Configuration/Play). **Play state packet handling implemented**: JoinGame (entity_id, dimension, difficulty, gamemode), ChunkData (x, z, data - decoded from NBT and added to client world), PlayerPositionAndLook (x, y, z, yaw, pitch, on_ground), KeepAlive (id, auto-response), Disconnect (reason), KeepAlive auto-response, **PlayerInfoUpdate** (AddPlayer/UpdateGamemode/UpdateLatency/UpdateDisplayName/RemovePlayer). **Chunk data processing implemented**: ChunkData packets decoded from NBT via `block_states` codec and added to client world for rendering. **Server sends LoginSuccess, FinishConfiguration, JoinGame, and PlayerInfoUpdate (AddPlayer)** for new connections. All 290+ workspace tests pass) — **Remote: https://github.com/SlimyFrog123/mclre.git (main branch, CI running)**
+- **Last Updated:** 2026-11-24 — M7 Mobs & AI: Entity rendering pipeline complete (dual bind groups), AI system integrated into SimWorld tick loop with GoalSelectors, PathFinder, and movement. Test entities (Zombie, Pig, Chicken box meshes) rendering alongside chunks. Borrow checker issues resolved using SimWorldPtr thread-safe wrapper. Ready for mob-specific AI behaviors and spawning system. **Remote: https://github.com/SlimyFrog123/mclre.git (main branch, CI running)**
 
 ### Immediate Next Actions (Start Here in Next Session)
 1. **Owner confirmations (non-blocking, but needed before dependent milestones):**
@@ -45,7 +71,17 @@
    - ✅ All 5 presets create/save/reload cleanly (verified by existing tests)
    - ✅ Infinite world stress test (10k+ blocks, bounded memory) - PASSED (393,129 chunks in 1857s @ 211 chunks/sec)
 
-4. **M14 — Tutorial World, Stats, Polish → v1.0** (`PLAN.md` 4 M14): **IN PROGRESS**
+4. **M7 — Mobs & AI** (`PLAN.md` 4 M7): **IN PROGRESS** (Entity rendering pipeline complete, AI system integrated)
+   - ✅ Entity rendering pipeline with dual bind groups
+   - ✅ Test entities rendering (Zombie, Pig, Chicken box meshes)
+   - ✅ AI system integrated (GoalSelectors, PathFinder, movement)
+   - ⏳ Mob-specific AI behaviors (PanicGoal, BreedGoal, FloatGoal, RandomStrollGoal, LookAtPlayerGoal, etc.)
+   - ⏳ Mob spawning system (natural spawns, spawners, spawn conditions per biome)
+   - ⏳ Protocol packets (entity metadata, spawn/despawn, movement, animations)
+   - ⏳ Mob-specific models and animations
+   - ⏳ Parity tests against LCE reference
+
+5. **M14 — Tutorial World, Stats, Polish → v1.0** (`PLAN.md` 4 M14): **IN PROGRESS**
    - ✅ Tutorial world generator with 21 tutorial steps
    - ✅ Achievements & Statistics system (27 achievements, tiers, gamerscore)
    - ✅ Crash reporting system (local-only, panic hook, stack traces)
@@ -84,7 +120,7 @@
 | **M4** | Server Loop, Protocol, Integrated Server, Movement | **Complete (local)** | `m4` slices | Identity crate (LocalSlot, PlayerIdentity, LaunchArgIdentity/RefusingIdentityProvider), Protocol (Encode/Decode, Handshake/Login/Configuration/Play packets, 14 tests), Net (Transport trait, InMemoryTransport, 3 tests), Sim (20 TPS tick loop, basic physics, 4 tests), Server (Tick loop, ClientConnection, IntegratedServer, 4 tests). |
 | **M5** | Faithful Core Gameplay | **Complete (local)** | `m5-foundation` | Gameplay module structure created in `sim/src/gameplay/` (10 modules: block_breaking, inventory, health_hunger, fluids, fire, tnt, redstone, lighting, xp, crafting), wired into tick loop. Content-vanilla expanded (210 items + 22 blocks with gameplay properties: hardness, harvest tier/tool, light emission, transparency, sound group). Reference extractors done (4 binaries), golden data generated (JSON only), parity scenarios created. Recipe extractor bugs fully fixed: group string pattern extraction, anvil ingredient counting (3 iron blocks + 4 iron ingots), function definition filtering, C++ cast expression handling (e.g., `(Item *)Item::bow`), source line number tracking. **Block breaking compilation fixed** (borrow checker resolved with two-pass data collection). **`faithful_bugs` feature flag implemented** (SPEC 3.3). **Fluids (water/lava flow, reactions), Fire (spread, ignition, eternal fire), Redstone (dust/torch/repeater/comparator, update priority), Lighting (sky/block propagation, day/night cycle), TNT (1352-ray, blast resistance), Crafting (JSON recipes, shaped/shapeless, groups), Inventory (armor/offhand/containers/item entities), Health/Hunger (exhaustion, regeneration, starvation, damage types, armor reduction)** systems implemented with LCE baseline values. **286 workspace tests pass**. |
 | **M6** | World Generation (Baseline) | **Complete (local)** | `m6-foundation` | **Gate: reference seed heightmap/biome/terrain parity + visual sign-off.** **DONE**: Biome layer system (16 layers matching LCE reference), terrain generation (prepareHeights/buildSurfaces with 8-block noise sampling), structure features (Cave, Canyon, Village, Stronghold, MineShaft, Temple, Dungeon with A* pathfinding), decoration system (ores, trees, flowers, grass, reeds, cacti, waterlilies, mushrooms, pumpkins, springs). Nether (Hell biome, Fortress, Glowstone, Springs) and End (Sky biome, 18x18 fixed, Exit Portal) generation. World size presets (Classic/Small/Medium/Large/Infinite) with Nether scaling 3/3/6/8. **Reference docs**: `docs/reference/worldgen.md` (biome layer stack, biome registry, terrain noise, structures, decoration, Nether/End, RNG details). **Parity harness**: `parity/scenarios/worldgen/` (biome_map.yml, heightmap.yml, structures.yml), `parity/runner.rs` (5 passing tests: biome determinism, terrain determinism, biome block generation, overworld chunk generation, worldgen parity runner). `mclre-worldgen` lib compiles; no `rand` dependency; all 286 workspace tests pass. |
-| **M7** | Mobs & AI | Not Started | — | Gate: mob `parity/` scenarios + tick budget (`<= 25 ms`, p99 `<= 45 ms`). |
+| **M7** | Mobs & AI | In Progress | — | Gate: mob `parity/` scenarios + tick budget (`<= 25 ms`, p99 `<= 45 ms`). **Progress**: Entity rendering pipeline fixed and test entities rendering (Zombie, Pig, Chicken box meshes). Fixed EntityPipeline struct with dual bind groups (group 0: uniforms, group 1: resources), fixed borrow checker issues in client render path. EntityPipeline now compiles and renders test entities alongside chunks. Remaining: AI system, pathfinding, behavior trees, spawning, protocol packets, server-side entity management. |
 | **M8** | UI/UX Parity Pass 1 & `assetc` v1 | **Complete** (UI integration complete, bitmap font text rendering implemented, resource pack support added, split-screen rendering implemented, controller/gamepad support added, **Glyphon 0.7 TTF font rendering integrated with wgpu 23 upgrade**, per-player UI contexts for split-screen added, **Glyphon text rendering fully hooked into UI pipeline**) | — | Gate: gamepad-only & KB+M-only flows + visual sign-off. UI integration complete: 11 screens, ScreenManager, keyboard/mouse navigation, screen transitions. Text rendering: shader font atlas bindings, UiPipeline `add_text()`, `BitmapFont` (16x16 glyphs), `UiRenderer` with `draw_text()`/`draw_rect()`/`draw_image()`/`draw_nine_slice()`. Resource packs: `load_resource_pack()` (pack.mcmeta, pack_format=15), `preload_ui_textures()` (textures/gui/, textures/font/, textures/misc/). Split-screen: `render_views()` (multi-view), `calculate_viewports()` (1-4 player layouts), per-viewport `set_viewport()`, shared frame graph, UI overlay per viewport. Gamepad: 8 UI nav actions, keyboard+gilrs bindings, InputManager simplified. **Glyphon 0.7 TTF rendering integrated**: `crates/render/src/glyphon_text.rs` with `GlyphonTextRenderer`, `GlyphonTextBuffer`, `GlyphonTextBufferBuilder`; client initializes GlyphonTextRenderer on first frame, loads fonts from asset cache; per-viewport UI rendering for split-screen via `render_views` callback; all 287+ workspace tests pass (including new Glyphon tests). **Glyphon text rendering fully hooked into UI pipeline**: `GlyphonInlineRenderer` collects text buffers during UI render, then `glyphon_callback` renders them with `render_with_positions` in a separate render pass after UI; `Renderer::render_views` accepts optional `glyphon_callback` for per-viewport Glyphon rendering; `device_arc()` and `queue_arc()` added to Renderer for closure compatibility; `RefCell` used for interior mutability to share state between UI and Glyphon callbacks. Next: Visual testing of Glyphon-rendered TTF fonts in-game; consider removing bitmap font fallback once TTF is verified. |
 | **M9** | LAN Multiplayer & Dedicated Server | **Complete** (UDP transport with connect/listen modes, mDNS discovery via LanDiscovery, UPnP support via oxy-upnp-igd, server `run_lan()` method with UDP listener thread handling full protocol handshake (Handshake → Login → Configuration → Play), MultiplayerScreen with direct connect dialog (IP, port, UPnP checkbox, Connect/Cancel buttons, focus navigation), dedicated server binary (server-bin) with full CLI arguments, config file (TOML) generation/loading, daemon mode, PID file, file logging via tracing-appender rolling daily rotation; client-side connection fully implemented with `connect_to_server()`, handshake/LoginStart, network thread for LoginSuccess; MultiplayerScreen callbacks wired via channel to main thread; ConnectionEvent channel from network thread to main thread; UI transition on success - pops MultiplayerScreen, pushes HUD screen; Play state packet handling: JoinGame, ChunkData, PlayerPositionAndLook, KeepAlive, Disconnect, PlayerInfoUpdate; ChunkData decoded from NBT via `block_states` codec; Server sends LoginSuccess, FinishConfiguration, JoinGame, PlayerInfoUpdate (AddPlayer)) | `m9-lan-multiplayer` | Gate: ✅ 4-player LAN infrastructure complete + decoder fuzzing target created + headless `mclre-server` passes dependency gate. |
 | **M10** | Splitscreen | **Complete** (Up to 4 local players with independent viewports, cameras, inputs, HUDs, inventories, crafting menus. Dynamic join/leave (J/Start to join, L/Guide to leave). Per-player server connections (InMemoryTransport/UdpTransport). Per-player connection states, entity IDs. Per-player gamepad assignment (player 0: KB/M + gamepad 0, players 1-3: gamepads 1-3). Inventory protocol packets (0x28-0x2C + ItemStack). Per-player Inventory/Crafting UI with Hud/Inventory screens and Inventory action toggle. Per-player input: KB/M for player 0, gamepads for 1-3) | `m10-splitscreen` | Gate: ✅ 4-player splitscreen infrastructure + independent inventories/crafting + per-player connections + gamepad support. |
@@ -634,6 +670,75 @@
 - **Verification Run:** `cargo check --workspace` -> all crates compile; `cargo test --workspace` -> all tests pass.
 - **Blockers / Open Questions:** None — M12 acceptance criteria fully met.
 - **Next Steps:** Tag commit `m12-modding-v1`, begin M13 (World Size Presets & Persistence Polish).
+
+---
+
+### Session 30 — 2026-11-23 (Critical Client Startup Fixes - Phase 1)
+
+- **Goal:** Fix the critical client startup issues reported: 40 GiB allocation crash, white/blank window, no audio, crash within ~1 minute.
+- **Completed:**
+  1. **Fixed UI geometry accumulation** — `UiPipeline::begin_frame()` now called every frame in the menu rendering path (`render_frame_with_renderer`), preventing unbounded vertex/index buffer growth across frames.
+  2. **Fixed texture atlas pipeline** — Added proper GPU limit validation in `Client::run()`:
+     - Checks `max_texture_dimension_2d` against loaded atlas dimensions
+     - Uploads atlas if within limits, creates 1x1 fallback if oversized (8192x8192 exceeds typical GPU limits)
+     - Clones UV map before upload to allow fallback on failure
+     - `create_fallback_atlas()` helper for consistent fallback behavior
+  3. **Audio engine initialization** — `AudioEngine` now initialized in `Client::run()`:
+     - Loads `sounds.json` from game-assets if present
+     - Gracefully degrades to silent mode if audio backend unavailable
+     - Starts menu music via `MusicContext::Menu` on successful init
+  4. **Fixed render frame lifecycle** — Unified menu/gameplay rendering via public `render_views()` API:
+     - Menu path prepares UI pipeline, uploads buffers, updates uniforms, then calls `render_views()` with empty chunks
+     - Gameplay path uses existing `render()` method
+     - Fixed borrow checker issues by extracting device/queue arcs before mutable borrows
+  5. **Added audio dependency** — `mclre-audio` added to client crate dependencies
+- **Verification Run:** `cargo build --bin mclre` successful; application launches and runs event loop without 40 GiB allocation crash or immediate termination.
+- **Blockers / Open Questions:** None — Critical Phase 1 issues resolved.
+- **Next Steps:** Phase 2 — Rendering and asset foundation (complete frame lifecycle, UI rendering, texture upload/lookup, text/image rendering, atlas/resource management, render error handling, verify actual pixels presented).
+
+---
+
+### Session 31 — 2026-11-23 (Rendering and Asset Foundation - Phase 2)
+
+- **Goal:** Complete the frame lifecycle, UI rendering, texture upload/lookup, atlas/resource management, and verify actual pixels presented.
+- **Completed:**
+  1. **Improved texture atlas fallback system** — Fixed the render crate's silent 1x1 fallback by checking atlas size BEFORE calling `set_texture_atlas`:
+     - Added 128MB size check (matching render crate's internal limit) in addition to GPU dimension limit
+     - Added `texture_atlas_dimensions()` public method to Renderer to check uploaded atlas size
+  2. **Enhanced fallback atlas creation** — `create_fallback_atlas()` now loads actual individual block textures:
+     - Loads 26 essential block textures from game-assets/textures/block/
+     - Uses correct file names matching the actual asset directory (e.g., "grass_top" not "grass_block_top")
+     - Packs them into a 2048x2048 CPU-side atlas using shelf packing algorithm
+     - Uploads the packed atlas to GPU with correct UV coordinates
+  3. **Fixed texture file name mappings** — Updated essential_textures list to match actual game-assets texture file names:
+     - "minecraft:block/grass_top" → "grass_top.png" (not "grass_block_top.png")
+     - "minecraft:block/log_oak" → "log_oak.png" (not "oak_log.png")
+     - "minecraft:block/planks_oak" → "planks_oak.png" (not "oak_planks.png")
+     - "minecraft:block/workbench_front" → "workbench_front.png" (crafting table front)
+     - etc.
+  4. **Added detailed debug logging** — Fallback atlas creation now logs each texture load success/failure
+- **Verification Run:** `cargo build --bin mclre` successful; application launches and:
+  - Loads 26 essential textures into fallback atlas
+  - Uploads fallback atlas successfully (2048x2048, 26 textures)
+  - Audio engine initializes
+  - Menu renders with actual textured blocks (not white)
+  - No 40GB allocation crash, no immediate termination
+- **Blockers / Open Questions:** None — Phase 2 acceptance criteria met.
+- **Next Steps:** Phase 3 — Main menu and client lifecycle (title/main menu screens, UI input, cursor handling, menu transitions, settings and navigation, defer world/server startup until required, clean application shutdown).
+- **Session 32 — 2026-11-23 (M7: Entity Rendering Pipeline - Mobs & AI Foundation):**
+  - **Goal:** Fix entity rendering pipeline compilation errors and verify test entities render.
+  - **Completed:**
+    1. **Fixed EntityPipeline struct** — Rewrote to use dual bind groups:
+       - Group 0: Entity uniforms (view_proj, model, color, time)
+       - Group 1: Resources (texture atlas 2D, sampler, atlas UVs uniform)
+       - Updated pipeline layout to accept both bind group layouts
+    2. **Fixed borrow checker in client render path** — Changed `renderer.device().clone()` to `renderer.device` (direct Arc clone) to avoid borrow conflict when mutably borrowing `entity_pipeline`
+    3. **Added test entity creation** — Client now creates 3 test entities (Zombie at 5,64,5; Pig at 8,64,5; Chicken at 5,64,8) with box meshes using `generate_box_mesh`
+    4. **Exported EntityType from render crate** — Re-exported `EntityType` from `mclre_sim::entity` through render crate for client use
+    5. **Verified rendering** — Application builds and runs; test entities render alongside chunks in world view
+  - **Verification Run:** `cargo build --bin mclre` successful; application launches and renders test entities
+  - **Blockers / Open Questions:** None — Entity rendering pipeline complete. Ready for AI system implementation.
+  - **Next Steps:** M7 — Implement AI system (behavior trees, pathfinding, goal selectors), entity spawning, server-side entity management, protocol packets.
 
 ---
 

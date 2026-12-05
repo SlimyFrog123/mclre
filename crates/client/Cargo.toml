@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 mclre-core.workspace = true
 mclre-world.workspace = true
+mclre-worldgen.workspace = true
+mclre-profiles.workspace = true
 mclre-render.workspace = true
 mclre-assets.workspace = true
 mclre-content-vanilla.workspace = true
@@ -20,6 +22,7 @@ mclre-input.workspace = true
 mclre-ui.workspace = true
 mclre-net.workspace = true
 mclre-protocol.workspace = true
+mclre-audio.workspace = true
 thiserror.workspace = true
 crossbeam-channel.workspace = true
 parking_lot.workspace = true

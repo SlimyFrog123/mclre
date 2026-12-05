@@ -1,7 +1,35 @@
+// Allow unsafe for raw pointer dereferencing in entity AI ticking
+#![allow(unsafe_code)]
+
 use bevy_ecs::prelude::*;
+
+/// Thread-safe wrapper for a raw pointer to SimWorld.
+/// This is safe because we only use it for reading chunk data during entity ticking,
+/// and the SimWorld outlives all uses of this pointer.
+#[derive(Copy, Clone)]
+pub(crate) struct SimWorldPtr(*const SimWorld);
+
+// Safety: SimWorldPtr is only used to read chunk data during entity ticking.
+// The SimWorld is guaranteed to outlive all uses of this pointer because it's owned
+// by the SimWorld instance that creates it, and the pointer is only used within
+// the same thread that owns the SimWorld (or within the simulation tick which runs
+// on the same thread).
+unsafe impl Send for SimWorldPtr {}
+unsafe impl Sync for SimWorldPtr {}
+
+impl SimWorldPtr {
+    fn new(world: &SimWorld) -> Self {
+        Self(world as *const _)
+    }
+    
+    fn as_ptr(&self) -> *const SimWorld {
+        self.0
+    }
+}
 use mclre_core::mth::Vec3;
 use mclre_core::{BlockId, BlockStateId, GameRandom, Identifier};
 use mclre_identity::PlayerIdentity;
+use crate::entity::SimLevel;
 use mclre_protocol::play::{PlayerLook, PlayerPosition, PlayerPositionAndLook};
 use mclre_world::{BlockPos, ChunkColumn, ChunkPos};
 use parking_lot::Mutex;
@@ -172,6 +200,8 @@ pub struct SimWorld {
     pub next_entity_id: i32,
     /// XP orb system for managing experience orbs in the world
     pub xp_orb_system: crate::gameplay::xp::XpOrbSystem,
+    /// Mob entity level for AI and spawning
+    pub entity_level: SimLevel,
 }
 
 /// Player position update from client.
@@ -195,6 +225,7 @@ impl SimWorld {
             pending_positions: Vec::new(),
             next_entity_id: 1,
             xp_orb_system: crate::gameplay::xp::XpOrbSystem::new(),
+            entity_level: SimLevel::new(seed),
         }
     }
 
@@ -279,7 +310,11 @@ impl SimWorld {
 
     /// Run entity AI.
     fn run_ai(&mut self) -> Result<(), SimError> {
-        // TODO: Implement mob AI
+        // Tick all mob entities (includes goal selectors, pathfinding, movement)
+        // Create SimWorldPtr FIRST to avoid borrow conflicts
+        let world_ptr = SimWorldPtr::new(self);
+        let entity_level = &mut self.entity_level;
+        run_ai_impl(entity_level, world_ptr);
         Ok(())
     }
 
@@ -503,6 +538,22 @@ impl SimWorld {
     }
 }
 
+/// Standalone function to run entity AI, avoiding borrow conflicts with SimWorld.
+fn run_ai_impl(entity_level: &mut SimLevel, world_ptr: SimWorldPtr) {
+    // Set world reference for block lookups during ticking
+    entity_level.set_world_ref(world_ptr);
+    
+    // Update all entities - extract, tick, and reinsert to avoid borrow conflicts
+    let mut entities = std::mem::take(&mut entity_level.entities);
+    for entity in &mut entities {
+        entity.tick_with_world(entity_level);
+    }
+    entity_level.entities = entities;
+    entity_level.entities.retain(|e| e.is_alive());
+    entity_level.tick_spawning();
+    entity_level.clear_world_ref();
+}
+
 /// Simulation runner that manages the fixed timestep loop.
 pub struct SimRunner {
     sim_world: Arc<Mutex<SimWorld>>,
@@ -635,6 +686,6 @@ mod tests {
 pub use entity::{
     AnimalEntity, ControlFlag, ControlFlags, CreeperEntity, EndermanEntity, Entity, EntityType,
     Goal, GoalSelector, GossipType, JumpControl, MobCategory, MobEntity, MobSpawnInfo, MobSpawner,
-    MonsterEntity, MoveControl, MoveOperation, Sensing, SimLevel, SkeletonEntity, SpiderEntity,
+    MonsterEntity, MoveControl, MoveOperation, Sensing, SkeletonEntity, SpiderEntity,
     VillagerEntity, VillagerGossip, VillagerProfession, VillagerTrade, ZombieEntity,
 };

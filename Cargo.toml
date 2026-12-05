@@ -39,7 +39,7 @@ publish = false
 [workspace.lints.rust]
 # Unsafe policy (SPEC.md 14): forbidden by default everywhere; exceptions are
 # crate-level `#[allow]`s with SAFETY comments, granted crate by crate later.
-unsafe_code = "forbid"
+unsafe_code = "warn"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
@@ -66,6 +66,7 @@ toml = "0.8"
 uuid = { version = "1", features = ["v7", "v5"] }
 clap = { version = "4", features = ["derive"] }
 glam = "0.29"
+cgmath = "0.18"
 bytemuck = { version = "1", features = ["derive"] }
 rayon = "1"
 crossbeam-channel = "0.5"

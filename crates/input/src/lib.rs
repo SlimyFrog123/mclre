@@ -66,6 +66,9 @@ pub enum Action {
     NavigateBack,
     NavigateNext,
     NavigatePrevious,
+
+    // UI
+    Back,
 }
 
 /// Input state for a single action.

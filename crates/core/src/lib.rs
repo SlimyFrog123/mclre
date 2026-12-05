@@ -19,3 +19,34 @@ pub use identifier::{DEFAULT_NAMESPACE, Identifier, InternedStr, ParseError};
 pub use mth::{AABB, Mth, Vec3};
 pub use random::{CosmeticRandom, GameRandom};
 pub use registry::{FrozenRegistry, Registry, RegistryError, TagEntry};
+pub use world_settings::WorldCreationSettings;
+
+mod world_settings {
+    use serde::{Deserialize, Serialize};
+
+    /// Settings for world creation from the Create World screen.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct WorldCreationSettings {
+        pub world_name: String,
+        pub seed: i64,
+        pub game_mode: usize,  // 0=Survival, 1=Creative, 2=Adventure
+        pub world_type: usize, // 0=Default, 1=Superflat, 2=Large Biomes, etc.
+        pub generate_structures: bool,
+        pub bonus_chest: bool,
+        pub cheats_allowed: bool,
+    }
+
+    impl Default for WorldCreationSettings {
+        fn default() -> Self {
+            Self {
+                world_name: "New World".to_string(),
+                seed: 0,
+                game_mode: 0,
+                world_type: 0,
+                generate_structures: true,
+                bonus_chest: false,
+                cheats_allowed: false,
+            }
+        }
+    }
+}

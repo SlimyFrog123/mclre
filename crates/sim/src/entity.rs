@@ -7,6 +7,9 @@ use mclre_world::{BlockPos, ChunkPos};
 use std::collections::VecDeque;
 use std::fmt::Debug;
 
+// Re-export SimWorldPtr from the crate root
+pub(crate) use crate::SimWorldPtr;
+
 /// Damage source for entity damage
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DamageSource {
@@ -611,6 +614,78 @@ impl GoalSelector {
     }
 
     pub fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+        let mut to_start = Vec::new();
+        let mut to_stop = Vec::new();
+
+        // First pass: check running goals and collect what needs to stop/start
+        // We need to collect the data first to avoid borrow conflicts
+        let goals_snapshot: Vec<(i32, bool)> = self
+            .goals
+            .iter()
+            .map(|ig| (ig.priority, ig.is_using))
+            .collect();
+
+        for (priority, is_using) in goals_snapshot {
+            // Find the goal again to check conditions
+            let ig_opt = self.goals.iter().find(|g| g.priority == priority);
+            if ig_opt.is_none() {
+                continue;
+            }
+            let ig = ig_opt.unwrap();
+
+            if is_using {
+                // Need to check can_use_in_system - we'll do this in a separate pass
+                let can_continue = self.can_use_in_system_for_priority(priority, entity, level)
+                    && ig.goal.can_continue_to_use(entity, level);
+                if !can_continue {
+                    to_stop.push(priority);
+                }
+            } else {
+                let can_use = self.can_use_in_system_for_priority(priority, entity, level)
+                    && ig.goal.can_use(entity, level);
+                if can_use {
+                    to_start.push(priority);
+                    // Mark as using
+                    if let Some(ig_mut) = self.goals.iter_mut().find(|g| g.priority == priority) {
+                        ig_mut.is_using = true;
+                    }
+                }
+            }
+        }
+
+        // Stop goals that can no longer run
+        for priority in to_stop {
+            if let Some(ig) = self.goals.iter_mut().find(|g| g.priority == priority) {
+                ig.goal.stop(entity, level);
+                ig.is_using = false;
+            }
+        }
+
+        // Start new goals
+        for priority in to_start {
+            if let Some(ig) = self
+                .goals
+                .iter_mut()
+                .find(|g| g.priority == priority && g.is_using)
+            {
+                ig.goal.start(entity, level);
+            }
+        }
+
+        // Tick running goals
+        for ig in &mut self.goals {
+            if ig.is_using {
+                ig.goal.tick(entity, level);
+            }
+        }
+    }
+
+    /// Tick with access to SimLevel for block lookups (uses level.world_ref internally).
+    pub fn tick_with_world(
+        &mut self,
+        entity: &mut MobEntity,
+        level: &mut SimLevel,
+    ) {
         let mut to_start = Vec::new();
         let mut to_stop = Vec::new();
 
@@ -2241,6 +2316,87 @@ impl MobEntity {
         }
     }
 
+    /// Tick with access to SimLevel for block lookups (uses level.world_ref internally).
+    pub fn tick_with_world(&mut self, level: &mut SimLevel) {
+        self.entity.tick();
+
+        if self.attack_time > 0 {
+            self.attack_time -= 1;
+        }
+        if self.swing_time > 0 {
+            self.swing_time -= 1;
+        }
+        if self.last_hurt_time > 0 {
+            self.last_hurt_time -= 1;
+        }
+
+        self.move_control.tick(&mut self.entity, level);
+        self.jump_control.tick(&mut self.entity);
+
+        // Tick selectors and sensing - use separate scopes with mem::replace to avoid borrow conflicts
+        {
+            let mut goal_selector = std::mem::replace(&mut self.goal_selector, GoalSelector::new());
+            goal_selector.tick_with_world(self, level);
+            self.goal_selector = goal_selector;
+        }
+        {
+            let mut target_selector =
+                std::mem::replace(&mut self.target_selector, GoalSelector::new());
+            target_selector.tick_with_world(self, level);
+            self.target_selector = target_selector;
+        }
+        {
+            let mut sensing = std::mem::replace(&mut self.sensing, Sensing::new());
+            sensing.tick(self, level);
+            self.sensing = sensing;
+        }
+
+        // Apply gravity
+        if self.entity.gravity {
+            self.entity.velocity.y -= crate::physics::GRAVITY as f64;
+            if self.entity.velocity.y < -crate::physics::TERMINAL_VELOCITY as f64 {
+                self.entity.velocity.y = -crate::physics::TERMINAL_VELOCITY as f64;
+            }
+        }
+
+        // Move entity
+        self.entity.position.x += self.entity.velocity.x;
+        self.entity.position.y += self.entity.velocity.y;
+        self.entity.position.z += self.entity.velocity.z;
+
+        // Update bounding box
+        let w = self.entity.width as f64 / 2.0;
+        let min = Vec3::new(
+            self.entity.position.x - w,
+            self.entity.position.y,
+            self.entity.position.z - w,
+        );
+        let max = Vec3::new(
+            self.entity.position.x + w,
+            self.entity.position.y + self.entity.height as f64,
+            self.entity.position.z + w,
+        );
+        self.entity.bounding_box = AABB::new(min, max);
+
+        // Apply drag
+        if self.entity.on_ground {
+            self.entity.velocity.x *= 0.6;
+            self.entity.velocity.z *= 0.6;
+        } else {
+            self.entity.velocity.x *= 0.91;
+            self.entity.velocity.z *= 0.91;
+        }
+        self.entity.velocity.x *= crate::physics::DRAG_AIR as f64;
+        self.entity.velocity.z *= crate::physics::DRAG_AIR as f64;
+
+        // Age
+        self.age += 1;
+        if self.is_baby && self.age > 24000 {
+            // 20 minutes
+            self.is_baby = false;
+        }
+    }
+
     pub fn look_at(&mut self, target_x: f64, target_y: f64, target_z: f64) {
         let dx = target_x - self.entity.position.x;
         let dy = target_y - (self.entity.position.y + self.entity.eye_height as f64);
@@ -2619,11 +2775,13 @@ impl MobSpawner {
 
 // This would be in sim.rs or a separate file
 pub struct SimLevel {
-    // ... existing fields ...
     pub entities: Vec<MobEntity>,
     pub entity_counter: i32,
     pub mob_spawner: MobSpawner,
     pub rng: mclre_core::GameRandom,
+    // Temporary reference to world during ticking for block lookups
+    // Using a wrapper that implements Send/Sync for thread safety
+    pub(crate) world_ref: Option<SimWorldPtr>,
 }
 
 impl SimLevel {
@@ -2633,6 +2791,7 @@ impl SimLevel {
             entity_counter: 0,
             mob_spawner: MobSpawner::new(seed),
             rng: mclre_core::GameRandom::with_seed(seed),
+            world_ref: None,
         }
     }
 
@@ -2660,28 +2819,68 @@ impl SimLevel {
         self.entities.iter_mut().find(|e| e.entity.id == id)
     }
 
-    pub fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
-        // Simplified: return air for now
-        // In a real implementation, this would query the chunk storage
-        Some(mclre_core::BlockStateId(0))
+    /// Set the world reference for block lookups during ticking.
+    pub fn set_world_ref(&mut self, world: SimWorldPtr) {
+        self.world_ref = Some(world);
     }
 
-    pub fn tick_entities(&mut self) {
-        // Update all entities - extract, tick, and reinsert to avoid borrow conflicts
-        let mut entities = std::mem::take(&mut self.entities);
-        for entity in &mut entities {
-            entity.tick(self);
+    /// Clear the world reference after ticking.
+    pub fn clear_world_ref(&mut self) {
+        self.world_ref = None;
+    }
+
+    /// Get block state at position, using the world's chunk storage.
+    pub fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
+        if let Some(world_ptr) = self.world_ref {
+            // Safety: world_ref is only set during tick_entities and cleared immediately after
+            let world = unsafe { &*world_ptr.as_ptr() };
+            let chunks = world.chunks.lock();
+            let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
+            if let Some(chunk) = chunks.get(&chunk_pos) {
+                // Calculate section Y (each section is 16 blocks)
+                let section_y = pos.pos.y.div_euclid(16) as usize;
+                if let Some(section) = chunk.section(section_y) {
+                    let local = mclre_world::LocalPos::new(
+                        pos.local_x(),
+                        pos.local_y(),
+                        pos.local_z(),
+                    ).ok()?;
+                    return Some(section.get(local));
+                }
+            }
         }
-        self.entities = entities;
+        Some(mclre_core::BlockStateId(0)) // Air
+    }
+
+    /// Tick all entities with access to the simulation world for block lookups.
+    pub fn tick_entities(&mut self, world: &crate::SimWorld) {
+        // Delegate to static method to avoid borrow issues
+        Self::tick_entities_static(self, world);
+    }
+
+    /// Static version to avoid borrow conflicts when called from SimWorld.
+    pub fn tick_entities_static(this: &mut Self, world: &crate::SimWorld) {
+        // Set world reference for block lookups during ticking
+        this.set_world_ref(SimWorldPtr::new(world));
+
+        // Update all entities - extract, tick, and reinsert to avoid borrow conflicts
+        let mut entities = std::mem::take(&mut this.entities);
+        for entity in &mut entities {
+            entity.tick_with_world(this);
+        }
+        this.entities = entities;
 
         // Remove dead entities
-        self.entities.retain(|e| e.is_alive());
+        this.entities.retain(|e| e.is_alive());
 
         // Spawn mobs
-        self.tick_spawning();
+        this.tick_spawning();
+
+        // Clear world reference
+        this.clear_world_ref();
     }
 
-    fn tick_spawning(&mut self) {
+    pub fn tick_spawning(&mut self) {
         // Simplified: try to spawn monsters around players
         // In a real implementation, this would check spawn conditions per chunk
     }

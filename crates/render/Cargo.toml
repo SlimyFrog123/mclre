@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 mclre-core.workspace = true
 mclre-world.workspace = true
+mclre-sim.workspace = true
 mclre-assets.workspace = true
 mclre-content-vanilla.workspace = true
 thiserror.workspace = true
@@ -22,3 +23,4 @@ winit.workspace = true
 glyphon.workspace = true
 kira.workspace = true
 image.workspace = true
+cgmath = { workspace = true }

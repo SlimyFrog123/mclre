@@ -27,6 +27,7 @@ pub enum ScreenTransition {
     TitleToCredits,
     TitleToQuit,
     MainMenuToPlay,
+    MainMenuToCreateWorld,
     MainMenuToMultiplayer,
     MainMenuToLoadGame,
     MainMenuToOptions,
@@ -38,6 +39,19 @@ pub enum ScreenTransition {
     PauseToHelpOptions,
     PauseToQuitTitle,
     Back,
+}
+
+/// Animation type for screen transitions
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScreenTransitionType {
+    #[default]
+    None,
+    Fade,
+    SlideLeft,
+    SlideRight,
+    SlideUp,
+    SlideDown,
+    Scale,
 }
 
 /// Trait for game screens.
@@ -64,6 +78,18 @@ pub trait Screen: Send + Sync {
 
     /// Downcast to Any for type-safe access to concrete screen types.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
+
+    /// Get animation progress (0.0 to 1.0) for rendering transitions.
+    fn animation_progress(&self) -> f32 {
+        // Default implementation - screens should override
+        1.0
+    }
+
+    /// Get the transition type for rendering.
+    fn transition_type(&self) -> ScreenTransitionType {
+        // Default implementation - screens should override
+        ScreenTransitionType::None
+    }
 }
 
 /// Screen IDs for common game screens.
@@ -133,6 +159,10 @@ pub struct BaseScreen {
     background_color: Color,
     fullscreen: bool,
     requested_transition: ScreenTransition,
+    /// Animation state for screen transitions
+    transition_progress: f32, // 0.0 to 1.0
+    transition_type: ScreenTransitionType,
+    is_entering: bool, // true = entering (fade in), false = exiting (fade out)
 }
 
 impl BaseScreen {
@@ -147,6 +177,9 @@ impl BaseScreen {
             background_color: Color::new(0, 0, 0, 180), // Semi-transparent black
             fullscreen: false,
             requested_transition: ScreenTransition::None,
+            transition_progress: 0.0,
+            transition_type: ScreenTransitionType::None,
+            is_entering: true,
         }
     }
 
@@ -200,6 +233,92 @@ impl BaseScreen {
 
     pub fn request_transition(&mut self, transition: ScreenTransition) {
         self.requested_transition = transition;
+    }
+
+    /// Start an entering animation (fade in, slide in, etc.)
+    pub fn start_enter_animation(&mut self, transition_type: ScreenTransitionType) {
+        self.transition_type = transition_type;
+        self.transition_progress = 0.0;
+        self.is_entering = true;
+    }
+
+    /// Start an exiting animation (fade out, slide out, etc.)
+    pub fn start_exit_animation(&mut self, transition_type: ScreenTransitionType) {
+        self.transition_type = transition_type;
+        self.transition_progress = 0.0;
+        self.is_entering = false;
+    }
+
+    /// Update animation progress (call from screen update with dt)
+    pub fn update_animation(&mut self, dt: f32) {
+        if self.transition_type != ScreenTransitionType::None {
+            self.transition_progress = (self.transition_progress + dt * 6.0).min(1.0); // ~167ms animation
+        }
+    }
+
+    /// Get the current animation progress (0.0 to 1.0)
+    pub fn animation_progress(&self) -> f32 {
+        if self.is_entering {
+            self.transition_progress
+        } else {
+            1.0 - self.transition_progress
+        }
+    }
+
+    /// Check if animation is complete
+    pub fn is_animation_complete(&self) -> bool {
+        self.transition_progress >= 1.0
+    }
+
+    /// Get the transition type for rendering
+    pub fn transition_type(&self) -> ScreenTransitionType {
+        self.transition_type
+    }
+
+    /// Reset animation state
+    pub fn reset_animation(&mut self) {
+        self.transition_type = ScreenTransitionType::None;
+        self.transition_progress = 0.0;
+        self.is_entering = true;
+    }
+
+    /// Get immutable Any reference for downcasting
+    pub fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    /// Get the transform matrix for the current animation (for rendering)
+    /// Returns (translation_x, translation_y, scale, alpha)
+    pub fn animation_transform(&self) -> (f32, f32, f32, f32) {
+        let progress = self.animation_progress();
+        match self.transition_type {
+            ScreenTransitionType::Fade => {
+                (0.0, 0.0, 1.0, progress)
+            }
+            ScreenTransitionType::SlideLeft => {
+                let x = if self.is_entering { (1.0 - progress) * 100.0 } else { progress * 100.0 };
+                (x, 0.0, 1.0, 1.0)
+            }
+            ScreenTransitionType::SlideRight => {
+                let x = if self.is_entering { (progress - 1.0) * 100.0 } else { -progress * 100.0 };
+                (x, 0.0, 1.0, 1.0)
+            }
+            ScreenTransitionType::SlideUp => {
+                let y = if self.is_entering { (1.0 - progress) * 100.0 } else { progress * 100.0 };
+                (0.0, y, 1.0, 1.0)
+            }
+            ScreenTransitionType::SlideDown => {
+                let y = if self.is_entering { (progress - 1.0) * 100.0 } else { -progress * 100.0 };
+                (0.0, y, 1.0, 1.0)
+            }
+            ScreenTransitionType::Scale => {
+                let scale = if self.is_entering { 0.9 + progress * 0.1 } else { 1.0 - progress * 0.1 };
+                (0.0, 0.0, scale, progress)
+            }
+            ScreenTransitionType::None => {
+                (0.0, 0.0, 1.0, 1.0)
+            }
+        }
     }
 
     /// Default handle_input for UI navigation.
@@ -508,6 +627,14 @@ impl Screen for TitleScreen {
         "Title Screen"
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn on_enter(&mut self, _ui: &mut UiContext) {
         // Initialize title screen
     }
@@ -603,9 +730,9 @@ impl MainMenuScreen {
         let mut screen = Self {
             base,
             options: vec![
-                "Play".to_string(),
-                "Multiplayer".to_string(),
+                "Create New World".to_string(),
                 "Load Game".to_string(),
+                "Multiplayer".to_string(),
                 "Settings".to_string(),
                 "Texture Packs".to_string(),
                 "Help & Options".to_string(),
@@ -657,9 +784,9 @@ impl MainMenuScreen {
 
             // Add on_click handler based on option text
             let transition = match option_text.as_str() {
-                "Play" => ScreenTransition::MainMenuToPlay,
-                "Multiplayer" => ScreenTransition::MainMenuToMultiplayer,
+                "Create New World" => ScreenTransition::MainMenuToCreateWorld,
                 "Load Game" => ScreenTransition::MainMenuToLoadGame,
+                "Multiplayer" => ScreenTransition::MainMenuToMultiplayer,
                 "Settings" => ScreenTransition::MainMenuToOptions,
                 "Texture Packs" => ScreenTransition::MainMenuToTexturePacks,
                 "Help & Options" => ScreenTransition::MainMenuToHelpOptions,
@@ -705,6 +832,14 @@ impl Screen for MainMenuScreen {
 
     fn name(&self) -> &str {
         "Main Menu"
+    }
+
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
     }
 
     fn on_enter(&mut self, _ui: &mut UiContext) {}
@@ -815,10 +950,26 @@ impl PauseScreen {
         let mut option_buttons = Vec::new();
         for (i, option) in self.options.iter().enumerate() {
             let y = 380.0 + i as f32 * 80.0;
-            let mut button = Button::new(option.clone())
+            let option_text = option.clone();
+            let mut button = Button::new(option_text.clone())
                 .font_size(32.0)
                 .background_color([64, 64, 64, 255])
                 .text_color([255, 255, 255, 255]);
+            
+            // Add on_click handler based on option text
+            let transition = match option_text.as_str() {
+                "Resume Game" => ScreenTransition::PauseToResume,
+                "Save and Quit to Title" => ScreenTransition::PauseToQuitTitle,
+                "Options" => ScreenTransition::PauseToOptions,
+                "Help & Options" => ScreenTransition::PauseToHelpOptions,
+                _ => ScreenTransition::None,
+            };
+            button = button.on_click(move || {
+                // The transition will be requested via the base's request_transition
+                // We need to access the screen's base to request transition
+                // This is a limitation - we'll handle it in handle_input instead
+            });
+            
             button.set_rect(Rect::new(660.0, y, 480.0, 65.0));
             let button_id = self.base.add_widget(Box::new(button));
             self.base
@@ -855,6 +1006,14 @@ impl Screen for PauseScreen {
         "Pause Menu"
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn on_enter(&mut self, _ui: &mut UiContext) {}
     fn on_exit(&mut self, _ui: &mut UiContext) {}
     fn update(&mut self, _ui: &mut UiContext, _dt: f32) {}
@@ -883,6 +1042,20 @@ impl Screen for PauseScreen {
             mclre_input::Action::NavigateSelect | mclre_input::Action::UseItem => {
                 if let Some(focused) = self.base.focus_manager.focused() {
                     if let Some(widget) = self.base.get_widget(focused) {
+                        if let Some(button) = widget.as_any().downcast_ref::<Button>() {
+                            // Request transition based on button label
+                            let transition = match button.label.as_str() {
+                                "Resume Game" => ScreenTransition::PauseToResume,
+                                "Save and Quit to Title" => ScreenTransition::PauseToQuitTitle,
+                                "Options" => ScreenTransition::PauseToOptions,
+                                "Help & Options" => ScreenTransition::PauseToHelpOptions,
+                                _ => ScreenTransition::None,
+                            };
+                            if transition != ScreenTransition::None {
+                                self.base.request_transition(transition);
+                                return true;
+                            }
+                        }
                         if let Some(on_click) = widget.on_click_fn() {
                             on_click();
                             return true;
@@ -893,6 +1066,7 @@ impl Screen for PauseScreen {
             }
             mclre_input::Action::Pause => {
                 // Resume game
+                self.base.request_transition(ScreenTransition::PauseToResume);
                 true
             }
             _ => false,
@@ -992,6 +1166,14 @@ impl Screen for HudScreen {
 
     fn name(&self) -> &str {
         "HUD"
+    }
+
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
     }
 
     fn on_enter(&mut self, _ui: &mut UiContext) {}
@@ -1162,6 +1344,14 @@ impl Screen for LoadWorldScreen {
         "Load World"
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn on_enter(&mut self, _ui: &mut UiContext) {
         self.refresh_world_list();
     }
@@ -1196,6 +1386,10 @@ impl Screen for LoadWorldScreen {
             }
             mclre_input::Action::NavigateSelect | mclre_input::Action::UseItem => {
                 let _ = self.base.focus_manager.set_focus(None);
+                true
+            }
+            mclre_input::Action::Back => {
+                self.base.request_transition(ScreenTransition::Back);
                 true
             }
             _ => false,
@@ -1233,6 +1427,31 @@ impl CreateWorldScreen {
 
         screen.build_layout();
         screen
+    }
+
+    /// Get the current world creation settings from the screen.
+    pub fn get_world_settings(&self) -> Option<mclre_core::WorldCreationSettings> {
+        // Parse seed string to i64
+        let seed = if self.seed.trim().is_empty() {
+            // Use random seed if empty
+            use std::time::{SystemTime, UNIX_EPOCH};
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis() as i64
+        } else {
+            self.seed.parse::<i64>().ok()?
+        };
+
+        Some(mclre_core::WorldCreationSettings {
+            world_name: self.world_name.clone(),
+            seed,
+            game_mode: self.game_mode,
+            world_type: self.world_type,
+            generate_structures: self.generate_structures,
+            bonus_chest: self.bonus_chest,
+            cheats_allowed: self.cheats_allowed,
+        })
     }
 
     fn build_layout(&mut self) {
@@ -1426,13 +1645,21 @@ impl Screen for CreateWorldScreen {
         "Create World"
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 
     fn handle_input(
         &mut self,
-        _ui: &mut UiContext,
+        ui: &mut UiContext,
         action: mclre_input::Action,
         pressed: bool,
     ) -> bool {
@@ -1455,6 +1682,26 @@ impl Screen for CreateWorldScreen {
                 true
             }
             mclre_input::Action::NavigateSelect | mclre_input::Action::UseItem => {
+                // Check which button is focused
+                if let Some(focused) = self.base.focus_manager.focused() {
+                    // Get the widget to check its label
+                    if let Some(widget) = self.base.get_widget(focused) {
+                        if let Some(button) = widget.as_any().downcast_ref::<Button>() {
+                            match button.label.as_str() {
+                                "Create New World" => {
+                                    // Request transition to gameplay with new world
+                                    self.base.request_transition(ScreenTransition::MainMenuToPlay);
+                                    return true;
+                                }
+                                "Cancel" => {
+                                    self.base.request_transition(ScreenTransition::Back);
+                                    return true;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 let _ = self.base.focus_manager.set_focus(None);
                 true
             }
@@ -1577,6 +1824,14 @@ impl Screen for WorldOptionsScreen {
 
     fn name(&self) -> &str {
         "World Options"
+    }
+
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
@@ -1804,6 +2059,14 @@ impl Screen for SettingsScreen {
         "Settings"
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -1834,6 +2097,10 @@ impl Screen for SettingsScreen {
             }
             mclre_input::Action::NavigateSelect | mclre_input::Action::UseItem => {
                 let _ = self.base.focus_manager.set_focus(None);
+                true
+            }
+            mclre_input::Action::Back => {
+                self.base.request_transition(ScreenTransition::Back);
                 true
             }
             _ => false,
@@ -2019,6 +2286,14 @@ impl Screen for InventoryScreen {
 
     fn name(&self) -> &str {
         "Inventory"
+    }
+
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
@@ -2248,6 +2523,14 @@ impl Screen for CraftingScreen {
         self.base.scene_id
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -2386,6 +2669,14 @@ impl Screen for HelpOptionsScreen {
         "Help & Options"
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -2416,6 +2707,10 @@ impl Screen for HelpOptionsScreen {
             }
             mclre_input::Action::NavigateSelect | mclre_input::Action::UseItem => {
                 let _ = self.base.focus_manager.set_focus(None);
+                true
+            }
+            mclre_input::Action::Back => {
+                self.base.request_transition(ScreenTransition::Back);
                 true
             }
             _ => false,
@@ -2526,6 +2821,14 @@ impl Screen for CreditsScreen {
         "Credits"
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -2548,6 +2851,11 @@ impl Screen for CreditsScreen {
         match action {
             mclre_input::Action::Pause => {
                 // Exit credits
+                self.base.request_transition(ScreenTransition::Back);
+                true
+            }
+            mclre_input::Action::Back => {
+                self.base.request_transition(ScreenTransition::Back);
                 true
             }
             _ => false,
@@ -2892,6 +3200,14 @@ impl Screen for MultiplayerScreen {
         "Multiplayer"
     }
 
+    fn animation_progress(&self) -> f32 {
+        self.base.animation_progress()
+    }
+
+    fn transition_type(&self) -> ScreenTransitionType {
+        self.base.transition_type()
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -2982,6 +3298,11 @@ impl Screen for MultiplayerScreen {
         match action {
             mclre_input::Action::Pause => {
                 // Back to main menu
+                self.base.request_transition(ScreenTransition::Back);
+                true
+            }
+            mclre_input::Action::Back => {
+                self.base.request_transition(ScreenTransition::Back);
                 true
             }
             mclre_input::Action::NavigateSelect => {
@@ -3020,11 +3341,19 @@ impl ScreenManager {
     }
 
     pub fn push_screen(&mut self, screen_type: ScreenType, context: &mut UiContext) -> Result<()> {
+        // Start exit animation on current screen
         if let Some(current) = self.current_screen {
+            if let Some(screen) = self.screens.get_mut(&current) {
+                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                    .map(|b| b.start_exit_animation(ScreenTransitionType::Fade));
+            }
             self.screen_stack.push(current);
         }
         if let Some(screen) = self.screens.get_mut(&screen_type) {
             screen.on_enter(context);
+            // Start enter animation on new screen
+            screen.as_any_mut().downcast_mut::<BaseScreen>()
+                .map(|b| b.start_enter_animation(ScreenTransitionType::Fade));
             self.current_screen = Some(screen_type);
             Ok(())
         } else {
@@ -3033,18 +3362,31 @@ impl ScreenManager {
     }
 
     pub fn pop_screen(&mut self, context: &mut UiContext) -> Result<()> {
+        // Start exit animation on current screen
         if let Some(current) = self.current_screen {
             if let Some(screen) = self.screens.get_mut(&current) {
                 screen.on_exit(context);
+                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                    .map(|b| b.start_exit_animation(ScreenTransitionType::Fade));
             }
         }
         if let Some(previous) = self.screen_stack.pop() {
             if let Some(screen) = self.screens.get_mut(&previous) {
                 screen.on_enter(context);
+                // Start enter animation on previous screen
+                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                    .map(|b| b.start_enter_animation(ScreenTransitionType::Fade));
             }
             self.current_screen = Some(previous);
             Ok(())
         } else {
+            // No previous screen, just exit current with animation
+            if let Some(current) = self.current_screen {
+                if let Some(screen) = self.screens.get_mut(&current) {
+                    screen.as_any_mut().downcast_mut::<BaseScreen>()
+                        .map(|b| b.start_exit_animation(ScreenTransitionType::Fade));
+                }
+            }
             self.current_screen = None;
             Ok(())
         }
@@ -3074,6 +3416,16 @@ impl ScreenManager {
         if let Some(current) = self.current_screen {
             if let Some(screen) = self.screens.get_mut(&current) {
                 screen.update(context, dt);
+                // Update animation on the base screen
+                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                    .map(|b| b.update_animation(dt));
+            }
+        }
+        // Also update animations on stacked screens (for cross-fade effect)
+        for screen_type in &self.screen_stack {
+            if let Some(screen) = self.screens.get_mut(screen_type) {
+                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                    .map(|b| b.update_animation(dt));
             }
         }
     }
@@ -3081,7 +3433,26 @@ impl ScreenManager {
     pub fn render(&self, renderer: &mut dyn crate::scene::Renderer) {
         if let Some(current) = self.current_screen {
             if let Some(screen) = self.screens.get(&current) {
+                // Get animation state for current screen
+                let anim_progress = screen.animation_progress();
+                let anim_type = screen.transition_type();
+
+                // Apply animation to renderer
+                if anim_type != ScreenTransitionType::None && anim_progress < 1.0 {
+                    // Save renderer state
+                    // For now, just apply alpha to background via screen background color
+                    // A more complete implementation would wrap the renderer
+                }
+
                 screen.render(renderer);
+            }
+        }
+        // Also render previous screen for cross-fade (if it has animation in progress)
+        if let Some(&previous) = self.screen_stack.last() {
+            if let Some(screen) = self.screens.get(&previous) {
+                if screen.transition_type() != ScreenTransitionType::None && screen.animation_progress() < 1.0 {
+                    screen.render(renderer);
+                }
             }
         }
     }

@@ -4,6 +4,8 @@
 #![allow(clippy::cast_sign_loss)]
 
 pub mod chunk_mesh;
+pub mod entity_mesh;
+pub mod entity_pipeline;
 pub mod frame;
 pub mod glyphon_text;
 pub mod pipeline;
@@ -13,6 +15,9 @@ pub mod texture_atlas;
 pub mod ui_pipeline;
 pub mod view;
 
+pub use entity_mesh::{EntityMeshBuffers, EntityModel, EntityVertex, GpuEntity, create_entity_mesh_buffers, generate_billboard_mesh, generate_box_mesh};
+pub use mclre_sim::entity::{Entity, EntityType};
+pub use entity_pipeline::{EntityPipeline, EntityUniform, PipelineError as EntityPipelineError};
 pub use frame::{FrameGraph, FrameGraphError, RenderContext};
 pub use glyphon_text::{
     GlyphonColor, GlyphonFamily, GlyphonTextBuffer, GlyphonTextError, GlyphonTextRenderer,
@@ -41,6 +46,7 @@ pub struct Renderer {
     format: TextureFormat,
     frame_graph: FrameGraph,
     chunk_pipeline: ChunkPipeline,
+    entity_pipeline: EntityPipeline,
     ui_pipeline: UiPipeline,
     view_uniform_buffer: wgpu::Buffer,
     view_bind_group: wgpu::BindGroup,
@@ -192,6 +198,9 @@ impl Renderer {
         // Create texture atlas before moving device/queue
         let texture_atlas = TextureAtlas::default(&device, &queue)?;
 
+        // Create entity pipeline
+        let entity_pipeline = EntityPipeline::new(&device, format)?;
+
         // Create font atlas texture for text rendering
         let font_atlas_texture = create_font_atlas_texture(&device, &queue);
 
@@ -207,6 +216,7 @@ impl Renderer {
             format,
             frame_graph,
             chunk_pipeline,
+            entity_pipeline,
             ui_pipeline,
             view_uniform_buffer,
             view_bind_group,
@@ -396,14 +406,25 @@ impl Renderer {
         }
     }
 
-    /// Renders a frame with the given view and chunk sections.
-    pub fn render(&mut self, view: &View, chunks: &[GpuChunkSection]) -> Result<(), RendererError> {
+    /// Renders a frame with the given view, chunk sections, and entities.
+    pub fn render(
+        &mut self,
+        view: &View,
+        chunks: &[GpuChunkSection],
+        entities: &[GpuEntity],
+    ) -> Result<(), RendererError> {
         self.render_views(
             &[*view],
             chunks,
+            entities,
             None::<fn(usize, &Viewport, &mut UiPipeline)>,
             None::<fn(usize, &Viewport, &mut RenderPass<'_>)>,
         )
+    }
+
+    /// Renders a frame with the given view and chunk sections (no entities).
+    pub fn render_simple(&mut self, view: &View, chunks: &[GpuChunkSection]) -> Result<(), RendererError> {
+        self.render(view, chunks, &[])
     }
 
     /// Renders a frame with multiple views (split-screen).
@@ -413,10 +434,12 @@ impl Renderer {
     /// Optional `glyphon_callback` is called after UI rendering for each viewport to render Glyphon text.
     /// The callback receives (view_index, viewport, &mut RenderPass).
     /// The callback should use its captured GlyphonTextRenderer to render text.
+    /// Optional `entities` - list of entities to render in this frame.
     pub fn render_views<F, G>(
         &mut self,
         views: &[View],
         chunks: &[GpuChunkSection],
+        entities: &[GpuEntity],
         ui_callback: Option<F>,
         mut glyphon_callback: Option<G>,
     ) -> Result<(), RendererError>
@@ -525,6 +548,34 @@ impl Renderer {
                     chunks,
                     self.texture_atlas.bind_group(),
                 );
+
+                // Entity render pass - render entities for this viewport
+                if !entities.is_empty() {
+                    // Extract device before mutable borrow (clone the Arc directly)
+                    let device = self.device.clone();
+                    
+                    // Update entity pipeline resource bind group with actual texture atlas
+                    self.entity_pipeline.update_resource_bind_group(
+                        &device,
+                        &self.texture_atlas,
+                    );
+
+                    // Update entity pipeline uniform with view-projection matrix
+                    let view_uniform = ViewUniform::from(view);
+                    self.entity_pipeline.update_uniform(
+                        &self.queue,
+                        view_uniform.view_proj,
+                        0.0, // time - could be passed in for animations
+                    );
+
+                    for entity in entities {
+                        self.entity_pipeline.render_entity(
+                            &mut render_pass,
+                            entity,
+                            view_uniform.view_proj,
+                        );
+                    }
+                }
             }
         }
 
@@ -821,6 +872,11 @@ impl Renderer {
         self.config.height
     }
 
+    /// Returns the texture atlas dimensions.
+    pub fn texture_atlas_dimensions(&self) -> (u32, u32) {
+        self.texture_atlas.dimensions()
+    }
+
     /// Returns the surface texture format.
     pub fn format(&self) -> TextureFormat {
         self.format
@@ -915,6 +971,8 @@ pub enum RendererError {
     NoAdapter,
     #[error("pipeline error: {0}")]
     Pipeline(#[from] PipelineError),
+    #[error("entity pipeline error: {0}")]
+    EntityPipeline(#[from] EntityPipelineError),
     #[error("UI pipeline error: {0}")]
     UiPipeline(#[from] UiPipelineError),
     #[error("surface error: {0}")]
