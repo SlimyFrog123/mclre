@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use mclre_core::Vec3;
-use mclre_sim::entity::{Entity, EntityType};
+use mclre_core::{Vec3, EntityType};
+use mclre_sim::entity::Entity;
 use wgpu::{Buffer, BufferUsages, Device};
 use wgpu::util::DeviceExt;
 
@@ -19,6 +19,10 @@ pub struct EntityVertex {
     pub tex_coord: u32,
     /// Color/overlay (RGBA8).
     pub color: u32,
+    /// Packed bone weights: 4x u8 (0-255 normalized to 0-1).
+    pub bone_weights: u32,
+    /// Packed bone indices: 4x u8.
+    pub bone_indices: u32,
 }
 
 impl EntityVertex {
@@ -29,6 +33,37 @@ impl EntityVertex {
                 | (((z as u32) & 0x3FF) << 20),
             tex_coord: (u as u32) | ((v as u32) << 8) | ((layer as u32) << 16),
             color,
+            bone_weights: 0,
+            bone_indices: 0,
+        }
+    }
+
+    pub fn new_skinned(
+        x: i32, y: i32, z: i32, 
+        u: u8, v: u8, layer: u16, color: u32,
+        bone_weights: [f32; 4], 
+        bone_indices: [u32; 4]
+    ) -> Self {
+        let weights_packed = 
+            ((bone_weights[0] * 255.0) as u32 & 0xFF) |
+            (((bone_weights[1] * 255.0) as u32 & 0xFF) << 8) |
+            (((bone_weights[2] * 255.0) as u32 & 0xFF) << 16) |
+            (((bone_weights[3] * 255.0) as u32 & 0xFF) << 24);
+        
+        let indices_packed = 
+            (bone_indices[0] & 0xFF) |
+            ((bone_indices[1] & 0xFF) << 8) |
+            ((bone_indices[2] & 0xFF) << 16) |
+            ((bone_indices[3] & 0xFF) << 24);
+
+        Self {
+            position: ((x as u32) & 0x3FF)
+                | (((y as u32) & 0x3FF) << 10)
+                | (((z as u32) & 0x3FF) << 20),
+            tex_coord: (u as u32) | ((v as u32) << 8) | ((layer as u32) << 16),
+            color,
+            bone_weights: weights_packed,
+            bone_indices: indices_packed,
         }
     }
 }
@@ -73,6 +108,32 @@ pub struct GpuEntity {
     pub pitch: f32,
     pub mesh: EntityMeshBuffers,
     pub index_count: u32,
+    /// Current animation state (for shader)
+    pub animation_state: u32,
+    /// Animation progress (0.0 to 1.0)
+    pub animation_progress: f32,
+    /// Previous animation state (for transitions)
+    pub prev_animation_state: u32,
+    /// Transition progress (0.0 to 1.0)
+    pub transition_progress: f32,
+}
+
+impl GpuEntity {
+    pub fn new(entity_id: i32, entity_type: EntityType, position: Vec3<f64>, yaw: f32, pitch: f32, mesh: EntityMeshBuffers, index_count: u32) -> Self {
+        Self {
+            entity_id,
+            entity_type,
+            position,
+            yaw,
+            pitch,
+            mesh,
+            index_count,
+            animation_state: 0,
+            animation_progress: 0.0,
+            prev_animation_state: 0,
+            transition_progress: 1.0,
+        }
+    }
 }
 
 /// Entity model definition (size, texture coordinates).

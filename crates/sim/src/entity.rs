@@ -1,178 +1,12 @@
 //! Entity and mob system matching LCE reference.
 
-use crate::physics::{PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
-use crate::GameMode;
 use mclre_core::mth::{AABB, Vec3};
-use mclre_core::{BlockStateId, GameRandom};
+use mclre_core::{BlockStateId, EntityType, GameRandom};
 use mclre_world::{BlockPos, ChunkPos};
-use std::collections::VecDeque;
+use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::fmt::Debug;
-
-/// Snapshot of an entity for AI queries during tick.
-/// Provides read-only access to entity state.
-#[derive(Debug, Clone)]
-pub struct EntitySnapshot {
-    pub id: i32,
-    pub entity_type: EntityType,
-    pub position: Vec3<f64>,
-    pub velocity: Vec3<f64>,
-    pub bounding_box: AABB<f64>,
-    pub health: f32,
-    pub max_health: f32,
-    pub is_alive: bool,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub on_ground: bool,
-    pub width: f32,
-    pub height: f32,
-    pub eye_height: f32,
-}
-
-/// Snapshot of a player for AI queries.
-#[derive(Debug, Clone)]
-pub struct PlayerSnapshot {
-    pub id: i32,
-    pub position: Vec3<f64>,
-    pub bounding_box: AABB<f64>,
-    pub health: f32,
-    pub max_health: f32,
-    pub is_alive: bool,
-    pub game_mode: GameMode,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub on_ground: bool,
-    pub width: f32,
-    pub height: f32,
-    pub eye_height: f32,
-}
-
-/// Context provided to entities during their tick.
-/// Provides read-only access to other entities and players.
-pub struct EntityTickContext<'a> {
-    entity_snapshots: Vec<EntitySnapshot>,
-    player_snapshots: Vec<PlayerSnapshot>,
-    chunk_storage: Option<&'a crate::ChunkStorage>,
-    rng: &'a mut GameRandom,
-    /// Commands deferred until after the tick phase.
-    pub deferred_commands: VecDeque<EntityCommand>,
-}
-
-/// Commands that can be deferred until after the tick.
-#[derive(Debug)]
-pub enum EntityCommand {
-    /// Spawn a new entity.
-    SpawnEntity(MobEntity),
-    /// Remove an entity by ID.
-    RemoveEntity(i32),
-    /// Update an entity's position (for server-authoritative position correction).
-    UpdatePosition { id: i32, position: Vec3<f64> },
-    /// Apply damage to an entity.
-    DamageEntity { id: i32, source: DamageSource, amount: f32 },
-}
-
-impl<'a> EntityTickContext<'a> {
-    pub fn new(
-        entity_snapshots: Vec<EntitySnapshot>,
-        player_snapshots: Vec<PlayerSnapshot>,
-        chunk_storage: Option<&'a crate::ChunkStorage>,
-        rng: &'a mut GameRandom,
-    ) -> Self {
-        Self {
-            entity_snapshots,
-            player_snapshots,
-            chunk_storage,
-            rng,
-            deferred_commands: VecDeque::new(),
-        }
-    }
-
-    /// Get all entity snapshots.
-    pub fn entities(&self) -> &[EntitySnapshot] {
-        &self.entity_snapshots
-    }
-
-    /// Get all player snapshots.
-    pub fn players(&self) -> &[PlayerSnapshot] {
-        &self.player_snapshots
-    }
-
-    /// Get an entity by ID.
-    pub fn get_entity(&self, id: i32) -> Option<&EntitySnapshot> {
-        self.entity_snapshots.iter().find(|e| e.id == id)
-    }
-
-    /// Get a player by ID.
-    pub fn get_player(&self, id: i32) -> Option<&PlayerSnapshot> {
-        self.player_snapshots.iter().find(|p| p.id == id)
-    }
-
-    /// Find the nearest player within range.
-    pub fn nearest_player(&self, position: Vec3<f64>, max_distance: f64) -> Option<&PlayerSnapshot> {
-        self.player_snapshots
-            .iter()
-            .filter(|p| p.is_alive && Self::is_targetable_game_mode(p.game_mode))
-            .filter(|p| {
-                let dx = p.position.x - position.x;
-                let dy = p.position.y - position.y;
-                let dz = p.position.z - position.z;
-                dx * dx + dy * dy + dz * dz <= max_distance * max_distance
-            })
-            .min_by(|a, b| {
-                let da = (a.position.x - position.x).powi(2)
-                    + (a.position.y - position.y).powi(2)
-                    + (a.position.z - position.z).powi(2);
-                let db = (b.position.x - position.x).powi(2)
-                    + (b.position.y - position.y).powi(2)
-                    + (b.position.z - position.z).powi(2);
-                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-            })
-    }
-
-    /// Check if a game mode is targetable by hostile mobs.
-    fn is_targetable_game_mode(mode: GameMode) -> bool {
-        matches!(mode, GameMode::Survival | GameMode::Adventure)
-    }
-
-    /// Get block state at position.
-    pub fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
-        if let Some(chunk_storage) = self.chunk_storage {
-            let chunks = chunk_storage.lock();
-            let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
-            if let Some(chunk) = chunks.get(&chunk_pos) {
-                let section_y = pos.pos.y.div_euclid(16) as usize;
-                if let Some(section) = chunk.section(section_y) {
-                    let local = mclre_world::LocalPos::new(
-                        pos.local_x(),
-                        pos.local_y(),
-                        pos.local_z(),
-                    ).ok()?;
-                    return Some(section.get(local));
-                }
-            }
-        }
-        Some(mclre_core::BlockStateId(0)) // Air
-    }
-
-    /// Get mutable RNG for gameplay randomness.
-    pub fn rng(&mut self) -> &mut GameRandom {
-        self.rng
-    }
-
-    /// Queue an entity to be spawned after the tick.
-    pub fn spawn_entity(&mut self, entity: MobEntity) {
-        self.deferred_commands.push_back(EntityCommand::SpawnEntity(entity));
-    }
-
-    /// Queue an entity to be removed after the tick.
-    pub fn remove_entity(&mut self, id: i32) {
-        self.deferred_commands.push_back(EntityCommand::RemoveEntity(id));
-    }
-
-    /// Queue damage to be applied to an entity after the tick.
-    pub fn damage_entity(&mut self, id: i32, source: DamageSource, amount: f32) {
-        self.deferred_commands.push_back(EntityCommand::DamageEntity { id, source, amount });
-    }
-}
+use std::sync::Arc;
 
 /// Damage source for entity damage
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,217 +29,6 @@ pub enum DamageSource {
     Anvil,
     Lightning,
     DragonBreath,
-}
-
-// ============================================================================
-// Entity Type IDs (matching LCE reference)
-// ============================================================================
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(i32)]
-pub enum EntityType {
-    // Living entities (mobs)
-    Player = 0,
-    Chicken = 1,
-    Cow = 2,
-    Pig = 3,
-    Sheep = 4,
-    Wolf = 5,
-    Villager = 6,
-    Mooshroom = 7,
-    Squid = 8,
-    Bat = 9,
-
-    // Monsters
-    Zombie = 10,
-    Creeper = 11,
-    Skeleton = 12,
-    Spider = 13,
-    ZombiePigman = 14,
-    Slime = 15,
-    Enderman = 16,
-    Silverfish = 17,
-    CaveSpider = 18,
-    Ghast = 19,
-    MagmaCube = 20,
-    Blaze = 21,
-    WitherSkeleton = 22,
-    Witch = 23,
-
-    // Boss
-    EnderDragon = 24,
-    Wither = 25,
-
-    // Projectiles
-    Arrow = 50,
-    Snowball = 51,
-    Fireball = 52,
-    EnderPearl = 53,
-    Egg = 54,
-    EyeOfEnder = 55,
-    Potion = 56,
-    ExperienceBottle = 57,
-    FireworkRocket = 58,
-
-    // Vehicles
-    Boat = 60,
-    Minecart = 61,
-    ChestMinecart = 62,
-    FurnaceMinecart = 63,
-    TNTMinecart = 64,
-    HopperMinecart = 65,
-
-    // Other
-    ItemEntity = 70,
-    ExperienceOrb = 71,
-    LightningBolt = 72,
-    FallingBlock = 73,
-    ArmorStand = 74,
-    EndCrystal = 75,
-    LeashKnot = 76,
-    Painting = 77,
-    ItemFrame = 78,
-}
-
-impl EntityType {
-    pub fn is_mob(self) -> bool {
-        matches!(
-            self,
-            EntityType::Chicken
-                | EntityType::Cow
-                | EntityType::Pig
-                | EntityType::Sheep
-                | EntityType::Wolf
-                | EntityType::Villager
-                | EntityType::Mooshroom
-                | EntityType::Squid
-                | EntityType::Bat
-                | EntityType::Zombie
-                | EntityType::Creeper
-                | EntityType::Skeleton
-                | EntityType::Spider
-                | EntityType::ZombiePigman
-                | EntityType::Slime
-                | EntityType::Enderman
-                | EntityType::Silverfish
-                | EntityType::CaveSpider
-                | EntityType::Ghast
-                | EntityType::MagmaCube
-                | EntityType::Blaze
-                | EntityType::WitherSkeleton
-                | EntityType::Witch
-                | EntityType::EnderDragon
-                | EntityType::Wither
-        )
-    }
-
-    pub fn is_monster(self) -> bool {
-        matches!(
-            self,
-            EntityType::Zombie
-                | EntityType::Creeper
-                | EntityType::Skeleton
-                | EntityType::Spider
-                | EntityType::ZombiePigman
-                | EntityType::Slime
-                | EntityType::Enderman
-                | EntityType::Silverfish
-                | EntityType::CaveSpider
-                | EntityType::Ghast
-                | EntityType::MagmaCube
-                | EntityType::Blaze
-                | EntityType::WitherSkeleton
-                | EntityType::Witch
-                | EntityType::EnderDragon
-                | EntityType::Wither
-        )
-    }
-
-    pub fn is_animal(self) -> bool {
-        matches!(
-            self,
-            EntityType::Chicken
-                | EntityType::Cow
-                | EntityType::Pig
-                | EntityType::Sheep
-                | EntityType::Wolf
-                | EntityType::Mooshroom
-                | EntityType::Squid
-                | EntityType::Bat
-        )
-    }
-
-    pub fn get_width(self) -> f32 {
-        match self {
-            EntityType::Player => PLAYER_HALF_WIDTH * 2.0,
-            EntityType::Chicken => 0.4,
-            EntityType::Cow => 0.9,
-            EntityType::Pig => 0.9,
-            EntityType::Sheep => 0.9,
-            EntityType::Wolf => 0.6,
-            EntityType::Villager => 0.6,
-            EntityType::Zombie => 0.6,
-            EntityType::Creeper => 0.6,
-            EntityType::Skeleton => 0.6,
-            EntityType::Spider => 1.4,
-            EntityType::Enderman => 0.6,
-            EntityType::Ghast => 4.0,
-            EntityType::Slime => 0.6,
-            EntityType::MagmaCube => 0.6,
-            EntityType::Blaze => 0.6,
-            EntityType::WitherSkeleton => 0.7,
-            EntityType::Witch => 0.6,
-            _ => 0.6,
-        }
-    }
-
-    pub fn get_height(self) -> f32 {
-        match self {
-            EntityType::Player => PLAYER_HEIGHT,
-            EntityType::Chicken => 0.7,
-            EntityType::Cow => 1.4,
-            EntityType::Pig => 0.9,
-            EntityType::Sheep => 1.3,
-            EntityType::Wolf => 0.85,
-            EntityType::Villager => 1.95,
-            EntityType::Zombie => 1.95,
-            EntityType::Creeper => 1.7,
-            EntityType::Skeleton => 1.99,
-            EntityType::Spider => 0.9,
-            EntityType::Enderman => 2.9,
-            EntityType::Ghast => 4.0,
-            EntityType::Slime => 0.6,
-            EntityType::MagmaCube => 0.6,
-            EntityType::Blaze => 1.8,
-            EntityType::WitherSkeleton => 2.4,
-            EntityType::Witch => 1.95,
-            _ => 1.8,
-        }
-    }
-
-    pub fn get_eye_height(self) -> f32 {
-        match self {
-            EntityType::Player => PLAYER_EYE_HEIGHT,
-            EntityType::Chicken => 0.42,
-            EntityType::Cow => 1.05,
-            EntityType::Pig => 0.63,
-            EntityType::Sheep => 0.91,
-            EntityType::Wolf => 0.59,
-            EntityType::Villager => 1.62,
-            EntityType::Zombie => 1.62,
-            EntityType::Creeper => 1.445,
-            EntityType::Skeleton => 1.62,
-            EntityType::Spider => 0.63,
-            EntityType::Enderman => 2.55,
-            EntityType::Ghast => 2.6,
-            EntityType::Slime => 0.42,
-            EntityType::MagmaCube => 0.42,
-            EntityType::Blaze => 1.26,
-            EntityType::WitherSkeleton => 2.04,
-            EntityType::Witch => 1.62,
-            _ => 1.62,
-        }
-    }
 }
 
 // ============================================================================
@@ -623,7 +246,7 @@ impl Entity {
 // MoveControl - handles movement for mobs
 // ============================================================================
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MoveControl {
     mob: i32, // entity ID reference
     speed: f32,
@@ -667,7 +290,7 @@ impl MoveControl {
         self.jump = jump;
     }
 
-    pub fn tick(&mut self, entity: &mut Entity, context: &mut EntityTickContext) {
+    pub fn tick(&mut self, entity: &mut Entity, _context: &mut EntityTickContext) {
         match self.operation {
             MoveOperation::MoveTo => {
                 let dx = self.target_x - entity.position.x;
@@ -704,7 +327,7 @@ impl MoveControl {
 // JumpControl
 // ============================================================================
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct JumpControl {
     mob: i32,
     jumping: bool,
@@ -729,6 +352,165 @@ impl JumpControl {
         }
     }
 }
+
+// ============================================================================
+// Snapshot types for AI queries (avoiding borrow conflicts)
+// ============================================================================
+
+/// Snapshot of an entity for AI queries
+#[derive(Debug, Clone)]
+pub struct EntitySnapshot {
+    pub id: i32,
+    pub entity_type: EntityType,
+    pub position: Vec3<f64>,
+    pub velocity: Vec3<f64>,
+    pub bounding_box: AABB<f64>,
+    pub health: f32,
+    pub max_health: f32,
+    pub is_alive: bool,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+    pub width: f32,
+    pub height: f32,
+    pub eye_height: f32,
+}
+
+/// Snapshot of a player for AI queries
+#[derive(Debug, Clone)]
+pub struct PlayerSnapshot {
+    pub id: i32,
+    pub position: Vec3<f64>,
+    pub velocity: Vec3<f64>,
+    pub bounding_box: AABB<f64>,
+    pub health: f32,
+    pub max_health: f32,
+    pub is_alive: bool,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+    pub width: f32,
+    pub height: f32,
+    pub eye_height: f32,
+    pub game_mode: i32,
+}
+
+/// Commands that can be deferred during entity ticking
+#[derive(Debug)]
+pub enum EntityCommand {
+    SpawnEntity(Box<MobEntity>),
+    RemoveEntity(i32),
+    UpdatePosition { id: i32, position: Vec3<f64> },
+    DamageEntity { id: i32, source: DamageSource, amount: f32 },
+}
+
+/// Context passed to entities during ticking for world access
+pub struct EntityTickContext<'a> {
+    entity_snapshots: Vec<EntitySnapshot>,
+    player_snapshots: Vec<PlayerSnapshot>,
+    chunk_storage: Option<&'a ChunkStorage>,
+    rng: &'a mut GameRandom,
+    biome_source: mclre_worldgen::biome::BiomeSource,
+    pub deferred_commands: Vec<EntityCommand>,
+}
+
+impl<'a> EntityTickContext<'a> {
+    pub fn new(
+        entity_snapshots: Vec<EntitySnapshot>,
+        player_snapshots: Vec<PlayerSnapshot>,
+        chunk_storage: Option<&'a ChunkStorage>,
+        rng: &'a mut GameRandom,
+        biome_source: mclre_worldgen::biome::BiomeSource,
+    ) -> Self {
+        Self {
+            entity_snapshots,
+            player_snapshots,
+            chunk_storage,
+            rng,
+            biome_source,
+            deferred_commands: Vec::new(),
+        }
+    }
+
+    pub fn rng(&mut self) -> &mut GameRandom {
+        self.rng
+    }
+
+    pub fn entities(&self) -> &[EntitySnapshot] {
+        &self.entity_snapshots
+    }
+
+    pub fn players(&self) -> &[PlayerSnapshot] {
+        &self.player_snapshots
+    }
+
+    pub fn get_entity(&self, id: i32) -> Option<&EntitySnapshot> {
+        self.entity_snapshots.iter().find(|e| e.id == id)
+    }
+
+    pub fn nearest_player(&self, pos: Vec3<f64>, max_dist: f64) -> Option<&PlayerSnapshot> {
+        self.player_snapshots
+            .iter()
+            .filter(|p| {
+                let dx = p.position.x - pos.x;
+                let dy = p.position.y - pos.y;
+                let dz = p.position.z - pos.z;
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                dist <= max_dist
+            })
+            .min_by(|a, b| {
+                let da = (a.position - pos).length();
+                let db = (b.position - pos).length();
+                da.partial_cmp(&db).unwrap()
+            })
+    }
+
+    pub fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
+        if let Some(chunk_storage) = &self.chunk_storage {
+            let chunks = chunk_storage.lock();
+            let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
+            if let Some(chunk) = chunks.get(&chunk_pos) {
+                let section_y = pos.pos.y.div_euclid(16) as usize;
+                if let Some(section) = chunk.section(section_y) {
+                    let local = mclre_world::LocalPos::new(
+                        pos.local_x(),
+                        pos.local_y(),
+                        pos.local_z(),
+                    ).ok()?;
+                    return Some(section.get(local));
+                }
+            }
+        }
+        Some(mclre_core::BlockStateId(0)) // Air
+    }
+
+    pub fn get_biome(&self, x: i32, z: i32) -> mclre_worldgen::biome::BiomeId {
+        self.biome_source.get_biome(x, z)
+    }
+
+    pub fn damage_entity(&mut self, id: i32, source: DamageSource, amount: f32) {
+        self.deferred_commands.push(EntityCommand::DamageEntity { id, source, amount });
+    }
+
+    pub fn spawn_entity(&mut self, entity: MobEntity) {
+        self.deferred_commands.push(EntityCommand::SpawnEntity(Box::new(entity)));
+    }
+
+    pub fn remove_entity(&mut self, id: i32) {
+        self.deferred_commands.push(EntityCommand::RemoveEntity(id));
+    }
+
+    pub fn update_position(&mut self, id: i32, position: Vec3<f64>) {
+        self.deferred_commands.push(EntityCommand::UpdatePosition { id, position });
+    }
+
+    pub fn take_deferred_commands(&mut self) -> Vec<EntityCommand> {
+        std::mem::take(&mut self.deferred_commands)
+    }
+}
+
+// Type alias for chunk storage (using parking_lot Mutex to match SimWorld)
+pub type ChunkStorage = Arc<parking_lot::Mutex<HashMap<ChunkPos, mclre_world::ChunkColumn>>>;
 
 // ============================================================================
 // Goal trait and GoalSelector
@@ -863,11 +645,10 @@ impl GoalSelector {
         &self,
         ig: &InternalGoal,
         entity: &MobEntity,
-        _context: &EntityTickContext,
+        context: &EntityTickContext,
     ) -> bool {
         for other in &self.goals {
-            if std::ptr::eq(ig.goal.as_ref(), other.goal.as_ref()) && ig.priority == other.priority
-            {
+            if std::ptr::eq(ig.goal.as_ref(), other.goal.as_ref()) && ig.priority == other.priority {
                 continue;
             }
             if ig.priority >= other.priority {
@@ -1010,12 +791,12 @@ impl FloatGoal {
 }
 
 impl Goal for FloatGoal {
-    fn can_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
+    fn can_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
         entity.entity.in_water && !entity.entity.on_ground
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
-        self.can_use(entity, context)
+    fn can_continue_to_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
+        self.can_use(entity, _context)
     }
 
     fn start(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
@@ -1066,8 +847,7 @@ impl Goal for RandomStrollGoal {
         if entity.move_control.operation != MoveOperation::Wait {
             return false;
         }
-        let mut random = context.rng();
-        random.next_float() < self.chance
+        context.rng().next_float() < self.chance
     }
 
     fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
@@ -1229,8 +1009,8 @@ impl Goal for MeleeAttackGoal {
         entity.attack_target.is_some()
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
-        entity.attack_target.is_some() && entity.attack_time == 0
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
+        self.can_use(entity, context)
     }
 
     fn start(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
@@ -1253,7 +1033,7 @@ impl Goal for MeleeAttackGoal {
                     entity.speed * self.speed_modifier,
                 );
 
-                // Attack if close enough - compute distance directly
+                // Attack if close enough
                 let dx = entity.entity.position.x - target.position.x;
                 let dy = entity.entity.position.y - target.position.y;
                 let dz = entity.entity.position.z - target.position.z;
@@ -1261,7 +1041,7 @@ impl Goal for MeleeAttackGoal {
                 if dist < 2.0 && entity.attack_time == 0 {
                     entity.attack_time = 10; // cooldown
                     entity.swing_time = 8;
-                    // Queue damage to be applied after tick
+                    // Deal damage - need mutable access
                     context.damage_entity(target_id, DamageSource::EntityAttack(entity.entity.id), 2.0);
                 }
             }
@@ -1383,8 +1163,8 @@ impl Goal for FollowParentGoal {
         entity.is_baby
     }
 
-    fn can_continue_to_use(&self, entity: &MobEntity, _context: &mut EntityTickContext) -> bool {
-        entity.is_baby
+    fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
+        self.can_use(entity, context)
     }
 
     fn start(&mut self, entity: &mut MobEntity, _context: &mut EntityTickContext) {
@@ -1405,10 +1185,13 @@ impl Goal for FollowParentGoal {
             if other.entity_type == entity.entity.entity_type {
                 // We need to check if it's an adult - we don't have is_baby in snapshot
                 // For now, skip this check
-                let dx = entity.entity.position.x - other.position.x;
-                let dy = entity.entity.position.y - other.position.y;
-                let dz = entity.entity.position.z - other.position.z;
-                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                let dist = entity.entity.distance_to(&Entity {
+                    position: other.position,
+                    width: other.width,
+                    height: other.height,
+                    eye_height: other.eye_height,
+                    ..Default::default()
+                });
                 if dist < closest_dist && dist < 16.0 {
                     closest_dist = dist;
                     closest = Some(other.id);
@@ -1758,7 +1541,7 @@ impl BinaryHeap {
 #[derive(Debug)]
 pub struct PathFinder {
     pub open_set: BinaryHeap,
-    pub nodes: std::collections::HashMap<i32, PathNode>,
+    pub nodes: HashMap<i32, PathNode>,
     pub neighbors: Vec<PathNode>,
     pub can_pass_doors: bool,
     pub can_open_doors: bool,
@@ -1775,7 +1558,7 @@ impl PathFinder {
     ) -> Self {
         Self {
             open_set: BinaryHeap::new(),
-            nodes: std::collections::HashMap::new(),
+            nodes: HashMap::new(),
             neighbors: Vec::with_capacity(32),
             can_pass_doors,
             can_open_doors,
@@ -2291,13 +2074,15 @@ impl Sensing {
         self.unseen_entities.clear();
 
         // In a real implementation, this would scan nearby entities
-        // and determine which ones are visible using context.entities() and context.players()
+        // and determine which ones are visible
     }
 }
 
 // ============================================================================
 // MobEntity - base class for all mobs
 // ============================================================================
+
+use mclre_protocol::play::EntityAnimationState;
 
 #[derive(Debug)]
 pub struct MobEntity {
@@ -2321,6 +2106,16 @@ pub struct MobEntity {
     pub is_baby: bool,
     pub age: i32,
     pub experience_reward: i32,
+    /// Current animation state for client synchronization
+    pub animation_state: EntityAnimationState,
+    /// Previous animation state to detect changes
+    pub prev_animation_state: EntityAnimationState,
+}
+
+impl Default for Entity {
+    fn default() -> Self {
+        Self::new(EntityType::Player, 0, Vec3::new(0.0, 0.0, 0.0))
+    }
 }
 
 impl MobEntity {
@@ -2394,6 +2189,8 @@ impl MobEntity {
                 EntityType::Wither => 50,
                 _ => 1,
             },
+            animation_state: EntityAnimationState::Idle,
+            prev_animation_state: EntityAnimationState::Idle,
         }
     }
 
@@ -2439,7 +2236,7 @@ impl MobEntity {
         self.health = (self.health + amount).min(self.max_health);
     }
 
-    pub fn die(&mut self, source: DamageSource) {
+    pub fn die(&mut self, _source: DamageSource) {
         self.health = 0.0;
         self.entity.removed = true;
         // Drop loot would happen here
@@ -2517,11 +2314,43 @@ impl MobEntity {
         self.entity.velocity.x *= crate::physics::DRAG_AIR as f64;
         self.entity.velocity.z *= crate::physics::DRAG_AIR as f64;
 
+        // Update animation state based on entity behavior
+        self.update_animation_state();
+
         // Age
         self.age += 1;
         if self.is_baby && self.age > 24000 {
             // 20 minutes
             self.is_baby = false;
+        }
+    }
+
+    /// Update animation state based on current entity behavior
+    fn update_animation_state(&mut self) {
+        // Store previous state for change detection
+        self.prev_animation_state = self.animation_state;
+
+        // Determine new animation state based on entity state
+        if self.health <= 0.0 {
+            self.animation_state = EntityAnimationState::Death;
+        } else if self.last_hurt_time > 0 {
+            self.animation_state = EntityAnimationState::Hurt;
+        } else if self.attack_time > 0 || self.swing_time > 0 {
+            self.animation_state = EntityAnimationState::Attack;
+        } else if self.entity.in_water {
+            self.animation_state = EntityAnimationState::Swim;
+        } else if self.entity.velocity.y > 0.1 && !self.entity.on_ground {
+            self.animation_state = EntityAnimationState::Fly;
+        } else if self.entity.velocity.x != 0.0 || self.entity.velocity.z != 0.0 {
+            // Check if sprinting (speed boost)
+            let horizontal_speed = (self.entity.velocity.x * self.entity.velocity.x + self.entity.velocity.z * self.entity.velocity.z).sqrt();
+            if horizontal_speed > 0.2 {
+                self.animation_state = EntityAnimationState::Sprint;
+            } else {
+                self.animation_state = EntityAnimationState::Walk;
+            }
+        } else {
+            self.animation_state = EntityAnimationState::Idle;
         }
     }
 
@@ -2644,7 +2473,7 @@ pub struct AnimalEntity {
 impl AnimalEntity {
     pub fn new(entity_type: EntityType, id: i32, position: Vec3<f64>) -> Self {
         let mut mob = MobEntity::new(entity_type, id, position);
-        // Add animal-specific goals (priorities match LCE reference)
+        // Add animal-specific goals
         mob.goal_selector.add_goal(0, Box::new(PanicGoal::new(2.0)));
         mob.goal_selector.add_goal(1, Box::new(BreedGoal::new(1.0)));
         mob.goal_selector.add_goal(2, Box::new(FollowParentGoal::new(1.1)));
@@ -2671,7 +2500,7 @@ pub struct MonsterEntity {
 impl MonsterEntity {
     pub fn new(entity_type: EntityType, id: i32, position: Vec3<f64>) -> Self {
         let mut mob = MobEntity::new(entity_type, id, position);
-        // Add monster-specific goals (priorities match LCE reference)
+        // Add monster-specific goals
         mob.goal_selector.add_goal(0, Box::new(FloatGoal::new()));
         mob.goal_selector.add_goal(1, Box::new(MeleeAttackGoal::new(1.0)));
         mob.goal_selector.add_goal(2, Box::new(WaterAvoidingRandomStrollGoal::new(0.8, 0.01)));
@@ -2825,7 +2654,7 @@ pub enum GossipType {
 
 impl VillagerEntity {
     pub fn new(id: i32, position: Vec3<f64>) -> Self {
-        let mut mob = MobEntity::new(EntityType::Villager, id, position);
+        let mob = MobEntity::new(EntityType::Villager, id, position);
         Self {
             mob,
             profession: VillagerProfession::None,
@@ -2923,7 +2752,7 @@ impl MobSpawner {
         entity_type: EntityType,
         category: MobCategory,
         light_level: u8,
-        block_below: BlockStateId,
+        _block_below: BlockStateId,
     ) -> bool {
         // Simplified spawn checks
         let info = self
@@ -2952,7 +2781,7 @@ impl MobSpawner {
         &mut self,
         category: MobCategory,
         position: Vec3<f64>,
-        level: &SimLevel,
+        _level: &SimLevel,
     ) -> Option<MobEntity> {
         // Filter eligible spawns
         let eligible: Vec<_> = self
@@ -2994,8 +2823,8 @@ pub struct SimLevel {
     pub entity_counter: i32,
     pub mob_spawner: MobSpawner,
     pub rng: mclre_core::GameRandom,
-    // Chunk storage for block lookups during entity ticking (pathfinding, etc.)
-    pub(crate) chunk_storage: Option<crate::ChunkStorage>,
+    // Chunk storage for block lookups during entity ticking
+    pub(crate) chunk_storage: Option<ChunkStorage>,
 }
 
 impl SimLevel {
@@ -3034,7 +2863,7 @@ impl SimLevel {
     }
 
     /// Set the chunk storage for block lookups during ticking.
-    pub fn set_chunk_storage(&mut self, chunk_storage: crate::ChunkStorage) {
+    pub fn set_chunk_storage(&mut self, chunk_storage: ChunkStorage) {
         self.chunk_storage = Some(chunk_storage);
     }
 
@@ -3043,13 +2872,422 @@ impl SimLevel {
         self.chunk_storage = None;
     }
 
-    /// Get block state at position, using the chunk storage.
-    pub fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
+    /// Get biome at position (y doesn't matter for overworld biomes).
+    pub fn get_biome(&self, x: i32, z: i32) -> mclre_worldgen::biome::BiomeId {
+        // Use the biome source from the worldgen crate
+        // For now, we'll use a simple approach
+        // In a full implementation, this would use the biome source from SimWorld
+        mclre_worldgen::biome::get_biome_at(x, z)
+    }
+
+    /// Collect animation state changes for network synchronization.
+    /// Returns a list of (entity_id, new_animation_state) for entities whose state changed.
+    pub fn collect_animation_changes(&mut self) -> Vec<(i32, EntityAnimationState)> {
+        let mut changes = Vec::new();
+        for entity in &mut self.entities {
+            if entity.animation_state != entity.prev_animation_state {
+                changes.push((entity.entity.id, entity.animation_state));
+                entity.prev_animation_state = entity.animation_state;
+            }
+        }
+        changes
+    }
+
+    /// Tick all entities with access to the simulation world for block lookups.
+    pub fn tick_entities(&mut self, biome_source: mclre_worldgen::biome::BiomeSource) {
+        // Delegate to static method to avoid borrow issues
+        Self::tick_entities_static(self, biome_source);
+    }
+
+    /// Static version to avoid borrow conflicts when called from SimWorld.
+    pub fn tick_entities_static(this: &mut Self, biome_source: mclre_worldgen::biome::BiomeSource) {
+        // Create entity snapshots for AI queries
+        let entity_snapshots: Vec<EntitySnapshot> = this
+            .entities
+            .iter()
+            .map(|e| EntitySnapshot {
+                id: e.entity.id,
+                entity_type: e.entity.entity_type,
+                position: e.entity.position,
+                velocity: e.entity.velocity,
+                bounding_box: e.entity.bounding_box,
+                health: e.health,
+                max_health: e.max_health,
+                is_alive: e.is_alive(),
+                yaw: e.entity.yaw,
+                pitch: e.entity.pitch,
+                on_ground: e.entity.on_ground,
+                width: e.entity.width,
+                height: e.entity.height,
+                eye_height: e.entity.eye_height,
+            })
+            .collect();
+
+        // Create context with biome source for pathfinding
+        let mut context = EntityTickContext::new(
+            entity_snapshots,
+            Vec::new(), // Player snapshots would be passed from SimWorld
+            this.chunk_storage.as_ref(),
+            &mut this.rng,
+            biome_source,
+        );
+
+        // Update all entities - extract, tick, and reinsert to avoid borrow conflicts
+        let mut entities = std::mem::take(&mut this.entities);
+        for entity in &mut entities {
+            entity.tick_with_world(&mut context);
+        }
+        this.entities = entities;
+
+        // Process deferred commands
+        let deferred_commands = context.take_deferred_commands();
+        for cmd in deferred_commands {
+            match cmd {
+                EntityCommand::SpawnEntity(entity) => {
+                    this.add_entity(*entity);
+                }
+                EntityCommand::RemoveEntity(id) => {
+                    this.remove_entity(id);
+                }
+                EntityCommand::UpdatePosition { id, position } => {
+                    if let Some(e) = this.get_entity_mut(id) {
+                        e.entity.set_position(position);
+                    }
+                }
+                EntityCommand::DamageEntity { id, source, amount } => {
+                    if let Some(e) = this.get_entity_mut(id) {
+                        e.hurt(source, amount);
+                    }
+                }
+            }
+        }
+
+        // Remove dead entities
+        this.entities.retain(|e| e.is_alive());
+
+        // Spawn mobs
+        this.tick_spawning();
+    }
+
+    pub fn tick_spawning(&mut self) {
+        // Get player positions from entities
+        let player_positions: Vec<Vec3<f64>> = self.entities
+            .iter()
+            .filter(|e| e.entity.entity_type == EntityType::Player && e.is_alive())
+            .map(|e| e.entity.position)
+            .collect();
+
+        if player_positions.is_empty() {
+            return;
+        }
+
+        // Count current mobs by category
+        let mut mob_counts = HashMap::new();
+        for entity in &self.entities {
+            if entity.is_alive() {
+                let category = match entity.entity.entity_type {
+                    EntityType::Zombie | EntityType::Creeper | EntityType::Skeleton |
+                    EntityType::Spider | EntityType::Enderman | EntityType::Slime |
+                    EntityType::Witch | EntityType::Silverfish | EntityType::CaveSpider |
+                    EntityType::Ghast | EntityType::MagmaCube | EntityType::Blaze |
+                    EntityType::ZombiePigman | EntityType::WitherSkeleton => MobCategory::Monster,
+                    EntityType::Cow | EntityType::Pig | EntityType::Sheep |
+                    EntityType::Chicken | EntityType::Wolf | EntityType::Mooshroom |
+                    EntityType::Villager => MobCategory::Creature,
+                    EntityType::Bat => MobCategory::Ambient,
+                    EntityType::Squid => MobCategory::WaterCreature,
+                    _ => MobCategory::Misc,
+                };
+                *mob_counts.entry(category).or_insert(0) += 1;
+            }
+        }
+
+        // Mob caps per category (matching LCE reference)
+        let monster_cap = 70;
+        let creature_cap = 10;
+        let ambient_cap = 15;
+        let water_creature_cap = 5;
+        let water_ambient_cap = 5;
+
+        let current_monsters = mob_counts.get(&MobCategory::Monster).copied().unwrap_or(0);
+        let current_creatures = mob_counts.get(&MobCategory::Creature).copied().unwrap_or(0);
+        let current_ambient = mob_counts.get(&MobCategory::Ambient).copied().unwrap_or(0);
+        let current_water_creatures = mob_counts.get(&MobCategory::WaterCreature).copied().unwrap_or(0);
+        let current_water_ambient = mob_counts.get(&MobCategory::WaterAmbient).copied().unwrap_or(0);
+
+        // Spawn around each player
+        for player_pos in &player_positions {
+            // Get chunk coordinates around player
+            let player_chunk_x = (player_pos.x / 16.0).floor() as i32;
+            let player_chunk_z = (player_pos.z / 16.0).floor() as i32;
+
+            // Check chunks in a 8 chunk radius (128 blocks) around player
+            for cx in (player_chunk_x - 8)..=(player_chunk_x + 8) {
+                for cz in (player_chunk_z - 8)..=(player_chunk_z + 8) {
+                    // Skip edge chunks to prevent spawning outside active area
+                    let dx = cx - player_chunk_x;
+                    let dz = cz - player_chunk_z;
+                    if dx * dx + dz * dz > 8 * 8 {
+                        continue;
+                    }
+
+                    // Try to spawn in this chunk
+                    self.try_spawn_in_chunk(cx, cz);
+                }
+            }
+        }
+    }
+
+    fn try_spawn_in_chunk(&mut self, chunk_x: i32, chunk_z: i32) {
+        let rng = self.rng();
+        // Get biome at chunk center (y=64 as starting point)
+        let biome_x = chunk_x * 16 + 8;
+        let biome_z = chunk_z * 16 + 8;
+        let biome_id = self.get_biome(biome_x, biome_z);
+
+        // Get biome spawn data
+        let biome = mclre_worldgen::biome::get_biome(biome_id);
+        let biome = match biome {
+            Some(b) => b,
+            None => return,
+        };
+
+        // Check each spawn category
+        self.spawn_category_in_chunk(biome, MobCategory::Monster, 70, 24, 128);
+        self.spawn_category_in_chunk(biome, MobCategory::Creature, 10, 24, 128);
+        self.spawn_category_in_chunk(biome, MobCategory::Ambient, 15, 24, 128);
+        self.spawn_category_in_chunk(biome, MobCategory::WaterCreature, 5, 24, 128);
+        self.spawn_water_ambient_in_chunk(biome, 5, 24, 128);
+    }
+
+    fn spawn_category_in_chunk(
+        &mut self,
+        biome: &mclre_worldgen::biome::Biome,
+        category: MobCategory,
+        cap: i32,
+        _min_dist: i32,
+        _max_dist: i32,
+    ) {
+        let spawn_list = match category {
+            MobCategory::Monster => &biome.spawn_monsters,
+            MobCategory::Creature => &biome.spawn_creatures,
+            MobCategory::Ambient => &biome.spawn_ambient,
+            MobCategory::WaterCreature => &biome.spawn_water_creatures,
+            MobCategory::WaterAmbient => &biome.spawn_water_ambient,
+            _ => return,
+        };
+
+        if spawn_list.is_empty() {
+            return;
+        }
+
+        // Count current mobs of this category
+        let current_count = self.entities.iter()
+            .filter(|e| e.is_alive() && self.get_category(e.entity.entity_type) == category)
+            .count() as i32;
+
+        if current_count >= cap {
+            return;
+        }
+
+        // Try to spawn - get random values first
+        let total_weight: i32 = spawn_list.iter().map(|e| e.weight).sum();
+        if total_weight == 0 {
+            return;
+        }
+
+        let roll = {
+            let rng = self.rng();
+            rng.next_int_bound(total_weight) + 1
+        };
+
+        let mut accumulated = 0;
+        let mut selected_entry = None;
+
+        for entry in spawn_list {
+            accumulated += entry.weight;
+            if roll <= accumulated {
+                selected_entry = Some(entry);
+                break;
+            }
+        }
+
+        let entry = match selected_entry {
+            Some(e) => e,
+            None => return,
+        };
+
+        let count = {
+            let rng = self.rng();
+            rng.next_int_bound(entry.max_count - entry.min_count + 1) + entry.min_count
+        };
+        let count = count.min(cap - current_count);
+
+        for _ in 0..count {
+            if let Some(pos) = self.find_spawn_position() {
+                self.spawn_entity_at(entry.entity_type, pos);
+            }
+        }
+    }
+
+    fn spawn_water_ambient_in_chunk(
+        &mut self,
+        biome: &mclre_worldgen::biome::Biome,
+        cap: i32,
+        _min_dist: i32,
+        _max_dist: i32,
+    ) {
+        // Get random values first, then release rng borrow
+        let (roll, count_rand) = {
+            let rng = self.rng();
+            let spawn_list = &biome.spawn_water_ambient;
+            if spawn_list.is_empty() {
+                return;
+            }
+            let total_weight: i32 = spawn_list.iter().map(|e| e.weight).sum();
+            if total_weight == 0 {
+                return;
+            }
+            let roll = rng.next_int_bound(total_weight) + 1;
+            let count_rand = rng.next_int_bound(100); // placeholder, will get actual count later
+            (roll, count_rand)
+        };
+
+        // Now access entities without rng borrow
+        let spawn_list = &biome.spawn_water_ambient;
+        if spawn_list.is_empty() {
+            return;
+        }
+
+        let current_count = self.entities.iter()
+            .filter(|e| e.is_alive() && self.get_category(e.entity.entity_type) == MobCategory::WaterAmbient)
+            .count() as i32;
+
+        if current_count >= cap {
+            return;
+        }
+
+        let total_weight: i32 = spawn_list.iter().map(|e| e.weight).sum();
+        if total_weight == 0 {
+            return;
+        }
+
+        // Find selected entry using roll
+        let mut accumulated = 0;
+        let mut selected_entry = None;
+        for entry in spawn_list {
+            accumulated += entry.weight;
+            if accumulated >= roll {
+                selected_entry = Some(entry);
+                break;
+            }
+        }
+
+        let entry = match selected_entry {
+            Some(e) => e,
+            None => return,
+        };
+
+        // Get count using rng
+        let count = {
+            let rng = self.rng();
+            rng.next_int_bound(entry.max_count - entry.min_count + 1) + entry.min_count
+        };
+        let count = count.min(cap - current_count);
+
+        for _ in 0..count {
+            if let Some(pos) = self.find_water_spawn_position() {
+                self.spawn_entity_at(entry.entity_type, pos);
+            }
+        }
+    }
+
+    fn find_spawn_position(&mut self) -> Option<Vec3<f64>> {
+        // Try up to 10 times to find a valid spawn position
+        for _ in 0..10 {
+            let (x, y, z) = {
+                let rng = self.rng();
+                (
+                    rng.next_int_bound(16) as f64,
+                    rng.next_int_bound(128) as f64,
+                    rng.next_int_bound(16) as f64,
+                )
+            };
+
+            // Check if position is valid (air above, solid below, etc.)
+            if self.is_valid_spawn_position(x, y, z) {
+                return Some(Vec3::new(x, y, z));
+            }
+        }
+        None
+    }
+
+    fn find_water_spawn_position(&mut self) -> Option<Vec3<f64>> {
+        for _ in 0..10 {
+            let (x, y, z) = {
+                let rng = self.rng();
+                (
+                    rng.next_int_bound(16) as f64,
+                    rng.next_int_bound(64) as f64,
+                    rng.next_int_bound(16) as f64,
+                )
+            };
+
+            if self.is_valid_water_spawn_position(x, y, z) {
+                return Some(Vec3::new(x, y, z));
+            }
+        }
+        None
+    }
+
+    fn is_valid_spawn_position(&self, x: f64, y: f64, z: f64) -> bool {
+        let block_pos = mclre_world::BlockPos::new(x as i32, y as i32, z as i32);
+
+        // Check if position is air
+        let block = self.get_block(block_pos);
+        if block != Some(mclre_core::BlockStateId(0)) {
+            return false;
+        }
+
+        // Check block below is solid
+        let below_pos = mclre_world::BlockPos::new(x as i32, (y - 1.0) as i32, z as i32);
+        let below_block = self.get_block(below_pos);
+        if below_block == Some(mclre_core::BlockStateId(0)) {
+            return false;
+        }
+
+        // Check head space
+        let head_pos = mclre_world::BlockPos::new(x as i32, (y + 1.0) as i32, z as i32);
+        let head_block = self.get_block(head_pos);
+        if head_block != Some(mclre_core::BlockStateId(0)) {
+            return false;
+        }
+
+        true
+    }
+
+    fn is_valid_water_spawn_position(&self, x: f64, y: f64, z: f64) -> bool {
+        let block_pos = mclre_world::BlockPos::new(x as i32, y as i32, z as i32);
+        let block = self.get_block(block_pos);
+        if block != Some(mclre_core::BlockStateId(0)) && block != Some(mclre_core::BlockStateId(8)) && block != Some(mclre_core::BlockStateId(9)) {
+            return false; // Not air or water
+        }
+
+        // Check water below
+        let below_pos = mclre_world::BlockPos::new(x as i32, (y - 1.0) as i32, z as i32);
+        let below_block = self.get_block(below_pos);
+        if below_block != Some(mclre_core::BlockStateId(8)) && below_block != Some(mclre_core::BlockStateId(9)) {
+            return false; // Not water
+        }
+
+        true
+    }
+
+    fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
         if let Some(chunk_storage) = &self.chunk_storage {
             let chunks = chunk_storage.lock();
             let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
             if let Some(chunk) = chunks.get(&chunk_pos) {
-                // Calculate section Y (each section is 16 blocks)
                 let section_y = pos.pos.y.div_euclid(16) as usize;
                 if let Some(section) = chunk.section(section_y) {
                     let local = mclre_world::LocalPos::new(
@@ -3064,8 +3302,25 @@ impl SimLevel {
         Some(mclre_core::BlockStateId(0)) // Air
     }
 
-    pub fn tick_spawning(&mut self) {
-        // Simplified: try to spawn monsters around players
-        // In a real implementation, this would check spawn conditions per chunk
+    fn get_category(&self, entity_type: EntityType) -> MobCategory {
+        match entity_type {
+            EntityType::Zombie | EntityType::Creeper | EntityType::Skeleton |
+            EntityType::Spider | EntityType::Enderman | EntityType::Slime |
+            EntityType::Witch | EntityType::Silverfish | EntityType::CaveSpider |
+            EntityType::Ghast | EntityType::MagmaCube | EntityType::Blaze |
+            EntityType::ZombiePigman | EntityType::WitherSkeleton => MobCategory::Monster,
+            EntityType::Cow | EntityType::Pig | EntityType::Sheep |
+            EntityType::Chicken | EntityType::Wolf | EntityType::Mooshroom |
+            EntityType::Villager => MobCategory::Creature,
+            EntityType::Bat => MobCategory::Ambient,
+            EntityType::Squid => MobCategory::WaterCreature,
+            _ => MobCategory::Misc,
+        }
+    }
+
+    fn spawn_entity_at(&mut self, entity_type: EntityType, pos: Vec3<f64>) {
+        let _id = self.add_entity(MobEntity::new(entity_type, self.entity_counter, pos));
+        self.entity_counter += 1;
+        // Entity will be processed in next tick
     }
 }

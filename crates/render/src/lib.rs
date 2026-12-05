@@ -8,6 +8,7 @@ pub mod entity_mesh;
 pub mod entity_pipeline;
 pub mod frame;
 pub mod glyphon_text;
+pub mod mob_model;
 pub mod pipeline;
 pub mod resources;
 pub mod text;
@@ -16,7 +17,11 @@ pub mod ui_pipeline;
 pub mod view;
 
 pub use entity_mesh::{EntityMeshBuffers, EntityModel, EntityVertex, GpuEntity, create_entity_mesh_buffers, generate_billboard_mesh, generate_box_mesh};
-pub use mclre_sim::entity::{Entity, EntityType};
+pub use mob_model::{
+    Animation, AnimationController, AnimationFrame, AnimationState, Bone, MeshData, ModelVertex, MobModel, MobModelRegistry, TextureRegion,
+    create_mob_gpu_entity, generate_mob_mesh,
+};
+pub use mclre_sim::entity::Entity;
 pub use entity_pipeline::{EntityPipeline, EntityUniform, PipelineError as EntityPipelineError};
 pub use frame::{FrameGraph, FrameGraphError, RenderContext};
 pub use glyphon_text::{
@@ -571,8 +576,12 @@ impl Renderer {
                     for entity in entities {
                         self.entity_pipeline.render_entity(
                             &mut render_pass,
+                            &self.queue,
                             entity,
                             view_uniform.view_proj,
+                            entity.animation_state,
+                            entity.animation_progress,
+                            None, // bone_matrices - not available yet
                         );
                     }
                 }

@@ -15,7 +15,8 @@ use mclre_content_vanilla::block_states;
 use mclre_core::{BlockStateId, Vec3};
 use mclre_input::{Action, InputManager};
 use mclre_profiles::baseline;
-use mclre_render::{Entity, EntityModel, EntityType, GpuEntity, generate_box_mesh, create_entity_mesh_buffers};
+use mclre_render::{Entity, EntityModel, GpuEntity, generate_box_mesh, create_entity_mesh_buffers, MobModelRegistry, AnimationController, AnimationState, create_mob_gpu_entity};
+use mclre_core::EntityType;
 use wgpu::Device;
 use mclre_ui::{
     MainMenuScreen, Rect, ScreenManager, ScreenTransition, ScreenType, TitleScreen, UiContext,
@@ -714,69 +715,60 @@ impl Client {
         }
     }
 
-    /// Creates test entities for entity rendering verification.
+    /// Creates test entities for entity rendering verification using the new MobModelRegistry.
     fn create_test_entities(device: &Device) -> Vec<GpuEntity> {
         let mut entities = Vec::new();
         
-        // Create a test entity (Zombie) at position (5, 64, 5)
-        let model = EntityModel::for_type(EntityType::Zombie);
-        let test_entity = Entity::new(
-            EntityType::Zombie,
+        // Create the mob model registry
+        let mob_model_registry = MobModelRegistry::new();
+        
+        // Create a test entity (Zombie) at position (5, 64, 5) using the new mob model system
+        let zombie_model = mob_model_registry.get_or_default(EntityType::Zombie);
+        let mut zombie_anim = AnimationController::new();
+        zombie_anim.set_state(AnimationState::Idle, &zombie_model);
+        let zombie_entity = create_mob_gpu_entity(
+            device,
             999,
+            EntityType::Zombie,
             mclre_core::Vec3::new(5.0, 64.0, 5.0),
+            0.0,
+            0.0,
+            &zombie_model,
+            &zombie_anim,
         );
-        let (vertices, indices) = generate_box_mesh(&test_entity, &model);
-        let mesh = create_entity_mesh_buffers(device, &vertices, &indices);
+        entities.push(zombie_entity);
         
-        entities.push(GpuEntity {
-            entity_id: 999,
-            entity_type: EntityType::Zombie,
-            position: mclre_core::Vec3::new(5.0, 64.0, 5.0),
-            yaw: 0.0,
-            pitch: 0.0,
-            mesh,
-            index_count: indices.len() as u32,
-        });
-        
-        // Create a test entity (Pig) at position (8, 64, 5)
-        let model = EntityModel::for_type(EntityType::Pig);
-        let test_entity = Entity::new(
-            EntityType::Pig,
+        // Create a test entity (Pig) at position (8, 64, 5) using the new mob model system
+        let pig_model = mob_model_registry.get_or_default(EntityType::Pig);
+        let mut pig_anim = AnimationController::new();
+        pig_anim.set_state(AnimationState::Idle, &pig_model);
+        let pig_entity = create_mob_gpu_entity(
+            device,
             1000,
+            EntityType::Pig,
             mclre_core::Vec3::new(8.0, 64.0, 5.0),
+            1.57, // 90 degrees
+            0.0,
+            &pig_model,
+            &pig_anim,
         );
-        let (vertices, indices) = generate_box_mesh(&test_entity, &model);
-        let mesh = create_entity_mesh_buffers(device, &vertices, &indices);
+        entities.push(pig_entity);
         
-        entities.push(GpuEntity {
-            entity_id: 1000,
-            entity_type: EntityType::Pig,
-            position: mclre_core::Vec3::new(8.0, 64.0, 5.0),
-            yaw: 1.57, // 90 degrees
-            pitch: 0.0,
-            mesh,
-            index_count: indices.len() as u32,
-        });
-        
-        // Create a test entity (Chicken) at position (5, 64, 8)
-        let model = EntityModel::for_type(EntityType::Chicken);
-        let test_entity = Entity::new(
-            EntityType::Chicken,
+        // Create a test entity (Chicken) at position (5, 64, 8) using the new mob model system
+        let chicken_model = mob_model_registry.get_or_default(EntityType::Chicken);
+        let mut chicken_anim = AnimationController::new();
+        chicken_anim.set_state(AnimationState::Idle, &chicken_model);
+        let chicken_entity = create_mob_gpu_entity(
+            device,
             1001,
+            EntityType::Chicken,
             mclre_core::Vec3::new(5.0, 64.0, 8.0),
+            -1.57, // -90 degrees
+            0.0,
+            &chicken_model,
+            &chicken_anim,
         );
-        let (vertices, indices) = generate_box_mesh(&test_entity, &model);
-        let mesh = create_entity_mesh_buffers(device, &vertices, &indices);
-        
-        entities.push(GpuEntity {
-            entity_id: 1001,
-            entity_type: EntityType::Chicken,
-            position: mclre_core::Vec3::new(5.0, 64.0, 8.0),
-            yaw: -1.57, // -90 degrees
-            pitch: 0.0,
-            mesh,
-            index_count: indices.len() as u32,
-        });
+        entities.push(chicken_entity);
         
         entities
     }

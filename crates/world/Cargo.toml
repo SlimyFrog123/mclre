@@ -16,6 +16,7 @@ thiserror.workspace = true
 flate2.workspace = true
 tracing.workspace = true
 chrono.workspace = true
+fastnbt = "2"
 
 [dev-dependencies]
 proptest = "1"

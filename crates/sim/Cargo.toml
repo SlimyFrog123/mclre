@@ -18,6 +18,7 @@ faithful_bugs = []
 [dependencies]
 mclre-core = { path = "../core" }
 mclre-world = { path = "../world" }
+mclre-worldgen = { path = "../worldgen" }
 mclre-protocol = { path = "../protocol" }
 mclre-identity = { path = "../identity" }
 thiserror = { workspace = true }

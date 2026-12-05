@@ -10,6 +10,8 @@ use mclre_identity::PlayerIdentity;
 use crate::entity::SimLevel;
 use mclre_protocol::play::{PlayerLook, PlayerPosition, PlayerPositionAndLook};
 use mclre_world::{BlockPos, ChunkColumn, ChunkPos};
+use mclre_worldgen::biome::BiomeSource;
+use mclre_worldgen::layer::GeneratorType;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -180,6 +182,8 @@ pub struct SimWorld {
     pub xp_orb_system: crate::gameplay::xp::XpOrbSystem,
     /// Mob entity level for AI and spawning
     pub entity_level: SimLevel,
+    /// Biome source for mob spawning
+    pub biome_source: BiomeSource,
 }
 
 /// Player position update from client.
@@ -204,6 +208,7 @@ impl SimWorld {
             next_entity_id: 1,
             xp_orb_system: crate::gameplay::xp::XpOrbSystem::new(),
             entity_level: SimLevel::new(seed),
+            biome_source: BiomeSource::new(seed, GeneratorType::Normal),
         }
     }
 
@@ -314,11 +319,12 @@ impl SimWorld {
                     snapshots.push(crate::entity::PlayerSnapshot {
                         id: player.entity_id,
                         position: Vec3::new(player.position.x as f64, player.position.y as f64, player.position.z as f64),
+                        velocity: Vec3::new(player.velocity.x as f64, player.velocity.y as f64, player.velocity.z as f64),
                         bounding_box,
                         health: player.health,
                         max_health: 20.0,
                         is_alive: player.health > 0.0,
-                        game_mode: player.gamemode,
+                        game_mode: player.gamemode as i32,
                         yaw: player.yaw,
                         pitch: player.pitch,
                         on_ground: player.on_ground,
@@ -333,7 +339,8 @@ impl SimWorld {
         
         let entity_level = &mut self.entity_level;
         let chunk_storage = self.chunks.clone();
-        run_ai_impl(entity_level, chunk_storage, player_snapshots);
+        let biome_source = self.biome_source.clone();
+        run_ai_impl(entity_level, chunk_storage, player_snapshots, biome_source);
         Ok(())
     }
 
@@ -462,6 +469,11 @@ impl SimWorld {
         &mut self.xp_orb_system
     }
 
+    /// Collect animation state changes from all entities for network synchronization.
+    pub fn collect_animation_changes(&mut self) -> Vec<(i32, mclre_protocol::play::EntityAnimationState)> {
+        self.entity_level.collect_animation_changes()
+    }
+
     /// Run a closure with mutable access to the RNG.
     /// This limits the mutable borrow of `self` to the closure scope.
     pub fn with_rng_mut<F, R>(&mut self, f: F) -> R
@@ -560,7 +572,7 @@ impl SimWorld {
 use crate::entity::{EntitySnapshot, EntityTickContext, PlayerSnapshot};
 
 /// Standalone function to run entity AI, avoiding borrow conflicts with SimWorld.
-fn run_ai_impl(entity_level: &mut SimLevel, chunk_storage: ChunkStorage, player_snapshots: Vec<PlayerSnapshot>) {
+fn run_ai_impl(entity_level: &mut SimLevel, chunk_storage: ChunkStorage, player_snapshots: Vec<PlayerSnapshot>, biome_source: BiomeSource) {
     // Create entity snapshots for AI queries
     let entity_snapshots: Vec<EntitySnapshot> = entity_level
         .entities
@@ -589,6 +601,7 @@ fn run_ai_impl(entity_level: &mut SimLevel, chunk_storage: ChunkStorage, player_
         player_snapshots,
         Some(&chunk_storage),
         &mut entity_level.rng,
+        biome_source,
     );
 
     // Update all entities - extract, tick, and reinsert to avoid borrow conflicts
@@ -605,7 +618,7 @@ fn run_ai_impl(entity_level: &mut SimLevel, chunk_storage: ChunkStorage, player_
     for cmd in deferred_commands {
         match cmd {
             crate::entity::EntityCommand::SpawnEntity(entity) => {
-                entity_level.add_entity(entity);
+                entity_level.add_entity(*entity);
             }
             crate::entity::EntityCommand::RemoveEntity(id) => {
                 entity_level.remove_entity(id);
@@ -758,7 +771,7 @@ mod tests {
 
 // Re-export entity module
 pub use entity::{
-    AnimalEntity, ControlFlag, ControlFlags, CreeperEntity, EndermanEntity, Entity, EntityType,
+    AnimalEntity, ControlFlag, ControlFlags, CreeperEntity, EndermanEntity, Entity,
     Goal, GoalSelector, GossipType, JumpControl, MobCategory, MobEntity, MobSpawnInfo, MobSpawner,
     MonsterEntity, MoveControl, MoveOperation, Sensing, SkeletonEntity, SpiderEntity,
     VillagerEntity, VillagerGossip, VillagerProfession, VillagerTrade, ZombieEntity,

@@ -75,6 +75,11 @@ pub enum EntityType {
 }
 
 impl EntityType {
+    // Player dimensions (matching LCE reference)
+    const PLAYER_WIDTH: f32 = 0.6;
+    const PLAYER_HEIGHT: f32 = 1.8;
+    const PLAYER_EYE_HEIGHT: f32 = 1.62;
+
     /// Check if this entity type is a mob (living entity that can move and act)
     pub fn is_mob(self) -> bool {
         matches!(
@@ -105,6 +110,81 @@ impl EntityType {
                 | EntityType::EnderDragon
                 | EntityType::Wither
         )
+    }
+
+    /// Get the collision width of this entity type
+    pub fn get_width(self) -> f32 {
+        match self {
+            EntityType::Player => Self::PLAYER_WIDTH,
+            EntityType::Chicken => 0.4,
+            EntityType::Cow => 0.9,
+            EntityType::Pig => 0.9,
+            EntityType::Sheep => 0.9,
+            EntityType::Wolf => 0.6,
+            EntityType::Villager => 0.6,
+            EntityType::Zombie => 0.6,
+            EntityType::Creeper => 0.6,
+            EntityType::Skeleton => 0.6,
+            EntityType::Spider => 1.4,
+            EntityType::Enderman => 0.6,
+            EntityType::Ghast => 4.0,
+            EntityType::Slime => 0.6,
+            EntityType::MagmaCube => 0.6,
+            EntityType::Blaze => 0.6,
+            EntityType::WitherSkeleton => 0.7,
+            EntityType::Witch => 0.6,
+            _ => 0.6,
+        }
+    }
+
+    /// Get the collision height of this entity type
+    pub fn get_height(self) -> f32 {
+        match self {
+            EntityType::Player => Self::PLAYER_HEIGHT,
+            EntityType::Chicken => 0.7,
+            EntityType::Cow => 1.4,
+            EntityType::Pig => 0.9,
+            EntityType::Sheep => 1.3,
+            EntityType::Wolf => 0.85,
+            EntityType::Villager => 1.95,
+            EntityType::Zombie => 1.95,
+            EntityType::Creeper => 1.7,
+            EntityType::Skeleton => 1.99,
+            EntityType::Spider => 0.9,
+            EntityType::Enderman => 2.9,
+            EntityType::Ghast => 4.0,
+            EntityType::Slime => 0.6,
+            EntityType::MagmaCube => 0.6,
+            EntityType::Blaze => 1.8,
+            EntityType::WitherSkeleton => 2.4,
+            EntityType::Witch => 1.95,
+            _ => 1.8,
+        }
+    }
+
+    /// Get the eye height of this entity type
+    pub fn get_eye_height(self) -> f32 {
+        match self {
+            EntityType::Player => Self::PLAYER_EYE_HEIGHT,
+            EntityType::Chicken => 0.42,
+            EntityType::Cow => 1.05,
+            EntityType::Pig => 0.63,
+            EntityType::Sheep => 0.91,
+            EntityType::Wolf => 0.59,
+            EntityType::Villager => 1.62,
+            EntityType::Zombie => 1.62,
+            EntityType::Creeper => 1.445,
+            EntityType::Skeleton => 1.62,
+            EntityType::Spider => 0.63,
+            EntityType::Enderman => 2.55,
+            EntityType::Ghast => 2.6,
+            EntityType::Slime => 0.42,
+            EntityType::MagmaCube => 0.42,
+            EntityType::Blaze => 1.26,
+            EntityType::WitherSkeleton => 2.04,
+            EntityType::Witch => 1.62,
+            _ => 1.62,
+        }
     }
 
     /// Check if this entity type is a monster (hostile mob)

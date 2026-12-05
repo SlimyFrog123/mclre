@@ -76,7 +76,7 @@ pub fn read_varint(buf: &mut BytesMut) -> Result<i32, ProtocolError> {
 }
 
 /// Writes a varint to the buffer.
-pub fn write_varint(buf: &mut BytesMut, value: i32) {
+pub fn write_varint(buf: &mut BytesMut, value: i32) -> Result<(), ProtocolError> {
     let mut value = value as u32;
     loop {
         let mut byte = (value & 0x7F) as u8;
@@ -89,6 +89,7 @@ pub fn write_varint(buf: &mut BytesMut, value: i32) {
             break;
         }
     }
+    Ok(())
 }
 
 /// Reads a string from the buffer (varint length + UTF-8 bytes).

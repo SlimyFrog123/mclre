@@ -16,16 +16,20 @@ pub struct EntityPipeline {
     pipeline: RenderPipeline,
     // Bind group layouts: (group 0: uniforms, group 1: resources)
     uniform_bind_group_layout: BindGroupLayout,
+    bone_bind_group_layout: BindGroupLayout,
     resource_bind_group_layout: BindGroupLayout,
     uniform_buffer: Buffer,
+    bone_buffer: Buffer,
     atlas_uvs_buffer: Buffer,
     // Bind groups: (group 0: uniforms, group 1: resources)
     uniform_bind_group: BindGroup,
+    bone_bind_group: BindGroup,
     resource_bind_group: BindGroup,
     uniform_data: EntityUniform,
+    bone_data: BoneUniform,
 }
 
-/// Uniform data for entity rendering.
+/// Uniform data for entity rendering (group 0, binding 0).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct EntityUniform {
@@ -37,8 +41,37 @@ pub struct EntityUniform {
     pub color: [f32; 4],
     /// Time for animations.
     pub time: f32,
-    /// Padding to align to 16 bytes.
-    _padding: [f32; 3],
+    /// Animation interpolation data
+    pub animation_state: u32,        // Current animation state
+    pub animation_progress: f32,     // Frame progress (0.0 to 1.0)
+    pub prev_animation_state: u32,   // Previous animation state (for transitions)
+    pub transition_progress: f32,    // Transition progress (0.0 to 1.0)
+    /// Bone count
+    pub bone_count: u32,
+    /// Padding
+    _padding: [u32; 3],
+}
+
+/// Bone uniform data (group 0, binding 1).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct BoneUniform {
+    /// Bone matrices (max 64 bones * 16 floats = 1024 floats = 4096 bytes).
+    pub bones: [[f32; 16]; 64],
+}
+
+impl Default for BoneUniform {
+    fn default() -> Self {
+        let identity = [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ];
+        Self {
+            bones: [identity; 64],
+        }
+    }
 }
 
 impl EntityPipeline {
@@ -50,10 +83,18 @@ impl EntityPipeline {
             source: ShaderSource::Wgsl(include_str!("shaders/entity.wgsl").into()),
         });
 
-        // Create uniform buffer
+        // Create uniform buffer (group 0, binding 0)
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("entity uniform buffer"),
             size: std::mem::size_of::<EntityUniform>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Create bone uniform buffer (group 0, binding 1)
+        let bone_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("entity bone buffer"),
+            size: std::mem::size_of::<BoneUniform>() as u64,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -70,10 +111,21 @@ impl EntityPipeline {
         let uniform_bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("entity uniform bind group layout"),
             entries: &[
-                // Uniform buffer (view-proj, model, color, time)
+                // Uniform buffer (view-proj, model, color, time) - binding 0
                 BindGroupLayoutEntry {
                     binding: 0,
                     visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                // Bone uniform buffer - binding 1
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::VERTEX,
                     ty: BindingType::Buffer {
                         ty: BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -157,6 +209,18 @@ impl EntityPipeline {
                             shader_location: 2,
                             format: wgpu::VertexFormat::Uint32,
                         },
+                        // bone_weights (u32)
+                        wgpu::VertexAttribute {
+                            offset: 12,
+                            shader_location: 3,
+                            format: wgpu::VertexFormat::Uint32,
+                        },
+                        // bone_indices (u32)
+                        wgpu::VertexAttribute {
+                            offset: 16,
+                            shader_location: 4,
+                            format: wgpu::VertexFormat::Uint32,
+                        },
                     ],
                 }],
             },
@@ -227,7 +291,7 @@ impl EntityPipeline {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
-        // Create uniform bind group (group 0)
+        // Create uniform bind group (group 0) - includes both entity uniform and bone uniform
         let uniform_bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("entity uniform bind group"),
             layout: &uniform_bind_group_layout,
@@ -235,6 +299,10 @@ impl EntityPipeline {
                 BindGroupEntry {
                     binding: 0,
                     resource: uniform_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: bone_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -259,21 +327,76 @@ impl EntityPipeline {
             ],
         });
 
+        // Initialize bone data with identity matrices
+        let bone_data = BoneUniform::default();
+
+        // Create separate bone bind group layout and bind group (using the same layout as uniform)
+        let bone_bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("entity bone bind group layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::VERTEX,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        // Create bone bind group using the bone layout
+        let bone_bind_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("entity bone bind group"),
+            layout: &bone_bind_group_layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: bone_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
         Ok(Self {
             pipeline,
             uniform_bind_group_layout,
+            bone_bind_group_layout,
             resource_bind_group_layout,
             uniform_buffer,
+            bone_buffer,
             atlas_uvs_buffer,
             uniform_bind_group,
+            bone_bind_group,
             resource_bind_group,
             uniform_data: EntityUniform {
                 view_proj: [1.0; 16],
                 model: [1.0; 16],
                 color: [1.0, 1.0, 1.0, 1.0],
                 time: 0.0,
-                _padding: [0.0; 3],
+                animation_state: 0,
+                animation_progress: 0.0,
+                prev_animation_state: 0,
+                transition_progress: 1.0,
+                bone_count: 0,
+                _padding: [0; 3],
             },
+            bone_data,
         })
     }
 
@@ -331,12 +454,16 @@ impl EntityPipeline {
         });
     }
 
-    /// Renders an entity.
+    /// Renders an entity with animation state and bone matrices.
     pub fn render_entity(
         &mut self,
         render_pass: &mut RenderPass<'_>,
+        queue: &wgpu::Queue,
         entity: &GpuEntity,
         view_proj: [f32; 16],
+        animation_state: u32,
+        animation_progress: f32,
+        bone_matrices: Option<&[[f32; 16]]>,
     ) {
         if entity.index_count == 0 {
             return;
@@ -347,11 +474,25 @@ impl EntityPipeline {
         self.uniform_data.model = model;
         self.uniform_data.color = [1.0, 1.0, 1.0, 1.0];
         self.uniform_data.view_proj = view_proj;
+        self.uniform_data.animation_state = animation_state;
+        self.uniform_data.animation_progress = animation_progress;
+        self.uniform_data.prev_animation_state = entity.prev_animation_state;
+        self.uniform_data.transition_progress = entity.transition_progress;
 
-        // Write updated uniform
-        // Note: In a real implementation, we'd update just the model matrix portion
-        // For now, we'll do a full write - but we need a queue for this
-        // This should be done before the render pass starts
+        // Update bone matrices if provided
+        if let Some(matrices) = bone_matrices {
+            let count = matrices.len().min(64);
+            for i in 0..count {
+                self.bone_data.bones[i] = matrices[i];
+            }
+            self.uniform_data.bone_count = count as u32;
+        } else {
+            self.uniform_data.bone_count = 0;
+        }
+
+        // Write updated uniforms
+        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&self.uniform_data));
+        queue.write_buffer(&self.bone_buffer, 0, bytemuck::bytes_of(&self.bone_data));
 
         // Set pipeline and bind groups
         render_pass.set_pipeline(&self.pipeline);

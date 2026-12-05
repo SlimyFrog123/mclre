@@ -19,6 +19,7 @@ pub mod preset;
 pub mod save;
 pub mod section;
 pub mod state_key;
+pub mod tile_entity;
 
 pub use anvil::{CompressionType, RegionError, RegionFile, region_file_name, region_of_path};
 pub use chunk::{BASELINE_SECTIONS, ChunkColumn, ChunkError, Heightmap, MAX_SECTIONS};

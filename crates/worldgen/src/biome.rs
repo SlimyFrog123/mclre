@@ -987,7 +987,16 @@ pub fn get_biome(id: BiomeId) -> Option<&'static Biome> {
     get_registry().get(id)
 }
 
+/// Get biome at block coordinates using a default biome source.
+/// This is a convenience function for cases where we don't have a BiomeSource available.
+pub fn get_biome_at(x: i32, z: i32) -> BiomeId {
+    // Use a default seed for now - in practice this would use the world seed
+    let source = BiomeSource::new(0, GeneratorType::Normal);
+    source.get_biome(x, z)
+}
+
 /// Biome source for generating biome maps
+#[derive(Clone)]
 pub struct BiomeSource {
     chunk_layer: crate::layer::LayerEnum,
     biome_layer: crate::layer::LayerEnum,

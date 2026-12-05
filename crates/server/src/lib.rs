@@ -4,6 +4,7 @@ use mclre_core::Vec3;
 use mclre_identity::PlayerIdentity;
 use mclre_net::{LanDiscovery, ServerHandle, Transport, TransportError, UdpTransport};
 use mclre_protocol::{Encode, ProtocolError};
+use mclre_protocol::play::{EntityAnimationStatePacket, EntityAnimationState};
 use mclre_sim::{GameMode, SimRunner, SimWorld};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -276,9 +277,43 @@ impl Server {
             }
         }
 
+        // Collect and send animation state changes
+        self.send_animation_state_changes()?;
+
         // Remove disconnected clients from simulation
         for identity in disconnected_clients {
             self.sim_world.lock().remove_player(&identity);
+        }
+
+        Ok(())
+    }
+
+    /// Collect animation state changes from the simulation and send to all clients.
+    fn send_animation_state_changes(&mut self) -> Result<(), ServerError> {
+        let changes = {
+            let mut sim = self.sim_world.lock();
+            sim.collect_animation_changes()
+        };
+
+        if changes.is_empty() {
+            return Ok(());
+        }
+
+        // Send to all connected clients
+        let clients = self.clients.lock();
+        for (entity_id, state) in changes {
+            let packet = EntityAnimationStatePacket { entity_id, state };
+            let mut buf = bytes::BytesMut::new();
+            if let Err(e) = packet.encode(&mut buf) {
+                warn!("Failed to encode EntityAnimationStatePacket: {}", e);
+                continue;
+            }
+
+            for client in clients.iter() {
+                if let Err(e) = client.transport.send(buf.clone()) {
+                    warn!("Failed to send animation state to client {}: {}", client.identity.username, e);
+                }
+            }
         }
 
         Ok(())

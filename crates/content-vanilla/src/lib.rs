@@ -672,6 +672,21 @@ fn block_table() -> Result<Vec<(&'static str, BlockProperties)>, ContentError> {
             ),
         ),
         (
+            "minecraft:mob_spawner",
+            BlockProperties::with_gameplay(
+                vec![],
+                5.0,
+                HarvestTier::Stone,
+                HarvestTool::Pickaxe,
+                0,
+                false,
+                false,
+                SoundGroup::Stone,
+                true,
+                None,
+            ),
+        ),
+        (
             "minecraft:wheat",
             BlockProperties::with_gameplay(
                 vec![PropertyDefinition::int("age", 0, 7)],
@@ -696,7 +711,7 @@ fn block_table() -> Result<Vec<(&'static str, BlockProperties)>, ContentError> {
 }
 
 /// Number of blocks in the M1 vanilla set.
-pub const BLOCK_COUNT: usize = 22;
+pub const BLOCK_COUNT: usize = 23;
 
 /// Registers every baseline block into `registry`, returning the number added.
 ///
