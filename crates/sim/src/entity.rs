@@ -7,9 +7,6 @@ use mclre_world::{BlockPos, ChunkPos};
 use std::collections::VecDeque;
 use std::fmt::Debug;
 
-// Re-export SimWorldPtr from the crate root
-pub(crate) use crate::SimWorldPtr;
-
 /// Damage source for entity damage
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DamageSource {
@@ -1343,6 +1340,142 @@ impl Goal for FollowParentGoal {
     }
 }
 
+/// HurtByTargetGoal - makes mobs target entities that hurt them
+#[derive(Debug)]
+pub struct HurtByTargetGoal;
+
+impl HurtByTargetGoal {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Goal for HurtByTargetGoal {
+    fn can_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+        entity.last_hurt_time > 0 && entity.last_damage_source.is_some()
+    }
+
+    fn can_continue_to_use(&self, entity: &MobEntity, _level: &mut SimLevel) -> bool {
+        self.can_use(entity, _level)
+    }
+
+    fn start(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+        // Set attack target to the entity that hurt us
+        if let Some(source) = entity.last_damage_source {
+            if let DamageSource::EntityAttack(attacker_id) = source {
+                entity.attack_target = Some(attacker_id);
+            }
+        }
+    }
+
+    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+        entity.attack_target = None;
+    }
+
+    fn tick(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+        if let Some(target_id) = entity.attack_target {
+            if let Some(target) = level.get_entity(target_id) {
+                entity.move_control.set_wanted_position(
+                    target.entity.position.x,
+                    target.entity.position.y,
+                    target.entity.position.z,
+                    entity.speed,
+                );
+            }
+        }
+    }
+
+    fn get_priority(&self) -> i32 {
+        0
+    }
+    fn get_required_control_flags(&self) -> ControlFlags {
+        ControlFlags::TARGET
+    }
+    fn get_name(&self) -> &'static str {
+        "HurtByTargetGoal"
+    }
+}
+
+/// NearestAttackableTargetGoal - makes hostile mobs target nearby players
+#[derive(Debug)]
+pub struct NearestAttackableTargetGoal {
+    target_distance: f64,
+}
+
+impl NearestAttackableTargetGoal {
+    pub fn new(target_distance: f64) -> Self {
+        Self { target_distance }
+    }
+}
+
+impl Goal for NearestAttackableTargetGoal {
+    fn can_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
+        // Find nearest player within range
+        let mut closest = None;
+        let mut closest_dist = f64::MAX;
+
+        for other in &level.entities {
+            if other.entity.entity_type == EntityType::Player {
+                let dist = entity.entity.distance_to(&other.entity);
+                if dist < closest_dist && dist <= self.target_distance {
+                    closest_dist = dist;
+                    closest = Some(other.entity.id);
+                }
+            }
+        }
+
+        closest.is_some()
+    }
+
+    fn can_continue_to_use(&self, entity: &MobEntity, level: &mut SimLevel) -> bool {
+        if let Some(target_id) = entity.attack_target {
+            if let Some(target) = level.get_entity(target_id) {
+                let dist = entity.entity.distance_to(&target.entity);
+                return dist <= self.target_distance && target.is_alive();
+            }
+        }
+        false
+    }
+
+    fn start(&mut self, entity: &mut MobEntity, level: &mut SimLevel) {
+        // Find nearest player
+        let mut closest = None;
+        let mut closest_dist = f64::MAX;
+
+        for other in &level.entities {
+            if other.entity.entity_type == EntityType::Player && other.is_alive() {
+                let dist = entity.entity.distance_to(&other.entity);
+                if dist < closest_dist && dist <= self.target_distance {
+                    closest_dist = dist;
+                    closest = Some(other.entity.id);
+                }
+            }
+        }
+
+        if let Some(target_id) = closest {
+            entity.attack_target = Some(target_id);
+        }
+    }
+
+    fn stop(&mut self, entity: &mut MobEntity, _level: &mut SimLevel) {
+        entity.attack_target = None;
+    }
+
+    fn tick(&mut self, _entity: &mut MobEntity, _level: &mut SimLevel) {
+        // Target is managed by MeleeAttackGoal
+    }
+
+    fn get_priority(&self) -> i32 {
+        1
+    }
+    fn get_required_control_flags(&self) -> ControlFlags {
+        ControlFlags::TARGET
+    }
+    fn get_name(&self) -> &'static str {
+        "NearestAttackableTargetGoal"
+    }
+}
+
 // ============================================================================
 // Path Navigation (A* pathfinding) - matching LCE reference
 // ============================================================================
@@ -2435,13 +2568,14 @@ pub struct AnimalEntity {
 impl AnimalEntity {
     pub fn new(entity_type: EntityType, id: i32, position: Vec3<f64>) -> Self {
         let mut mob = MobEntity::new(entity_type, id, position);
-        // Add animal-specific goals
-        // mob.goal_selector.add_goal(0, Box::new(PanicGoal::new()));
-        // mob.goal_selector.add_goal(1, Box::new(BreedGoal::new()));
-        // mob.goal_selector.add_goal(2, Box::new(FollowParentGoal::new()));
-        // mob.goal_selector.add_goal(3, Box::new(WaterAvoidingRandomStrollGoal::new()));
-        // mob.goal_selector.add_goal(4, Box::new(LookAtPlayerGoal::new()));
-        // mob.goal_selector.add_goal(5, Box::new(RandomLookAroundGoal::new()));
+        // Add animal-specific goals (priorities match LCE reference)
+        mob.goal_selector.add_goal(0, Box::new(PanicGoal::new(2.0)));
+        mob.goal_selector.add_goal(1, Box::new(BreedGoal::new(1.0)));
+        mob.goal_selector.add_goal(2, Box::new(FollowParentGoal::new(1.1)));
+        mob.goal_selector.add_goal(3, Box::new(WaterAvoidingRandomStrollGoal::new(1.0, 0.01)));
+        mob.goal_selector.add_goal(4, Box::new(LookAtPlayerGoal::new(8.0)));
+        mob.goal_selector.add_goal(5, Box::new(RandomLookAroundGoal::new()));
+        mob.goal_selector.add_goal(6, Box::new(FloatGoal::new()));
 
         Self {
             mob,
@@ -2461,11 +2595,16 @@ pub struct MonsterEntity {
 impl MonsterEntity {
     pub fn new(entity_type: EntityType, id: i32, position: Vec3<f64>) -> Self {
         let mut mob = MobEntity::new(entity_type, id, position);
-        // Add monster-specific goals
-        // mob.goal_selector.add_goal(0, Box::new(MeleeAttackGoal::new()));
-        // mob.goal_selector.add_goal(1, Box::new(FloatGoal::new()));
-        // mob.target_selector.add_goal(0, Box::new(HurtByTargetGoal::new()));
-        // mob.target_selector.add_goal(1, Box::new(NearestAttackableTargetGoal::new()));
+        // Add monster-specific goals (priorities match LCE reference)
+        mob.goal_selector.add_goal(0, Box::new(FloatGoal::new()));
+        mob.goal_selector.add_goal(1, Box::new(MeleeAttackGoal::new(1.0)));
+        mob.goal_selector.add_goal(2, Box::new(WaterAvoidingRandomStrollGoal::new(0.8, 0.01)));
+        mob.goal_selector.add_goal(3, Box::new(LookAtPlayerGoal::new(16.0)));
+        mob.goal_selector.add_goal(4, Box::new(RandomLookAroundGoal::new()));
+
+        // Target selectors for hostile behavior
+        mob.target_selector.add_goal(0, Box::new(HurtByTargetGoal::new()));
+        mob.target_selector.add_goal(1, Box::new(NearestAttackableTargetGoal::new(16.0)));
 
         Self { mob, hostile: true }
     }
@@ -2779,9 +2918,8 @@ pub struct SimLevel {
     pub entity_counter: i32,
     pub mob_spawner: MobSpawner,
     pub rng: mclre_core::GameRandom,
-    // Temporary reference to world during ticking for block lookups
-    // Using a wrapper that implements Send/Sync for thread safety
-    pub(crate) world_ref: Option<SimWorldPtr>,
+    // Chunk storage for block lookups during entity ticking (pathfinding, etc.)
+    pub(crate) chunk_storage: Option<crate::ChunkStorage>,
 }
 
 impl SimLevel {
@@ -2791,7 +2929,7 @@ impl SimLevel {
             entity_counter: 0,
             mob_spawner: MobSpawner::new(seed),
             rng: mclre_core::GameRandom::with_seed(seed),
-            world_ref: None,
+            chunk_storage: None,
         }
     }
 
@@ -2819,22 +2957,20 @@ impl SimLevel {
         self.entities.iter_mut().find(|e| e.entity.id == id)
     }
 
-    /// Set the world reference for block lookups during ticking.
-    pub fn set_world_ref(&mut self, world: SimWorldPtr) {
-        self.world_ref = Some(world);
+    /// Set the chunk storage for block lookups during ticking.
+    pub fn set_chunk_storage(&mut self, chunk_storage: crate::ChunkStorage) {
+        self.chunk_storage = Some(chunk_storage);
     }
 
-    /// Clear the world reference after ticking.
-    pub fn clear_world_ref(&mut self) {
-        self.world_ref = None;
+    /// Clear the chunk storage after ticking.
+    pub fn clear_chunk_storage(&mut self) {
+        self.chunk_storage = None;
     }
 
-    /// Get block state at position, using the world's chunk storage.
+    /// Get block state at position, using the chunk storage.
     pub fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
-        if let Some(world_ptr) = self.world_ref {
-            // Safety: world_ref is only set during tick_entities and cleared immediately after
-            let world = unsafe { &*world_ptr.as_ptr() };
-            let chunks = world.chunks.lock();
+        if let Some(chunk_storage) = &self.chunk_storage {
+            let chunks = chunk_storage.lock();
             let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
             if let Some(chunk) = chunks.get(&chunk_pos) {
                 // Calculate section Y (each section is 16 blocks)
@@ -2850,34 +2986,6 @@ impl SimLevel {
             }
         }
         Some(mclre_core::BlockStateId(0)) // Air
-    }
-
-    /// Tick all entities with access to the simulation world for block lookups.
-    pub fn tick_entities(&mut self, world: &crate::SimWorld) {
-        // Delegate to static method to avoid borrow issues
-        Self::tick_entities_static(self, world);
-    }
-
-    /// Static version to avoid borrow conflicts when called from SimWorld.
-    pub fn tick_entities_static(this: &mut Self, world: &crate::SimWorld) {
-        // Set world reference for block lookups during ticking
-        this.set_world_ref(SimWorldPtr::new(world));
-
-        // Update all entities - extract, tick, and reinsert to avoid borrow conflicts
-        let mut entities = std::mem::take(&mut this.entities);
-        for entity in &mut entities {
-            entity.tick_with_world(this);
-        }
-        this.entities = entities;
-
-        // Remove dead entities
-        this.entities.retain(|e| e.is_alive());
-
-        // Spawn mobs
-        this.tick_spawning();
-
-        // Clear world reference
-        this.clear_world_ref();
     }
 
     pub fn tick_spawning(&mut self) {

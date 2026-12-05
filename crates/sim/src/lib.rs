@@ -1,31 +1,9 @@
-// Allow unsafe for raw pointer dereferencing in entity AI ticking
-#![allow(unsafe_code)]
-
 use bevy_ecs::prelude::*;
 
-/// Thread-safe wrapper for a raw pointer to SimWorld.
-/// This is safe because we only use it for reading chunk data during entity ticking,
-/// and the SimWorld outlives all uses of this pointer.
-#[derive(Copy, Clone)]
-pub(crate) struct SimWorldPtr(*const SimWorld);
+/// Shared chunk storage for simulation.
+/// This allows SimWorld and SimLevel to share access to chunk data without unsafe pointers.
+pub type ChunkStorage = Arc<Mutex<std::collections::HashMap<mclre_world::ChunkPos, mclre_world::ChunkColumn>>>;
 
-// Safety: SimWorldPtr is only used to read chunk data during entity ticking.
-// The SimWorld is guaranteed to outlive all uses of this pointer because it's owned
-// by the SimWorld instance that creates it, and the pointer is only used within
-// the same thread that owns the SimWorld (or within the simulation tick which runs
-// on the same thread).
-unsafe impl Send for SimWorldPtr {}
-unsafe impl Sync for SimWorldPtr {}
-
-impl SimWorldPtr {
-    fn new(world: &SimWorld) -> Self {
-        Self(world as *const _)
-    }
-    
-    fn as_ptr(&self) -> *const SimWorld {
-        self.0
-    }
-}
 use mclre_core::mth::Vec3;
 use mclre_core::{BlockId, BlockStateId, GameRandom, Identifier};
 use mclre_identity::PlayerIdentity;
@@ -311,10 +289,10 @@ impl SimWorld {
     /// Run entity AI.
     fn run_ai(&mut self) -> Result<(), SimError> {
         // Tick all mob entities (includes goal selectors, pathfinding, movement)
-        // Create SimWorldPtr FIRST to avoid borrow conflicts
-        let world_ptr = SimWorldPtr::new(self);
+        // Pass chunk storage for block lookups during pathfinding
+        let chunk_storage = self.chunks.clone();
         let entity_level = &mut self.entity_level;
-        run_ai_impl(entity_level, world_ptr);
+        run_ai_impl(entity_level, chunk_storage);
         Ok(())
     }
 
@@ -539,9 +517,9 @@ impl SimWorld {
 }
 
 /// Standalone function to run entity AI, avoiding borrow conflicts with SimWorld.
-fn run_ai_impl(entity_level: &mut SimLevel, world_ptr: SimWorldPtr) {
-    // Set world reference for block lookups during ticking
-    entity_level.set_world_ref(world_ptr);
+fn run_ai_impl(entity_level: &mut SimLevel, chunk_storage: ChunkStorage) {
+    // Set chunk storage reference for block lookups during ticking
+    entity_level.set_chunk_storage(chunk_storage);
     
     // Update all entities - extract, tick, and reinsert to avoid borrow conflicts
     let mut entities = std::mem::take(&mut entity_level.entities);
@@ -551,7 +529,7 @@ fn run_ai_impl(entity_level: &mut SimLevel, world_ptr: SimWorldPtr) {
     entity_level.entities = entities;
     entity_level.entities.retain(|e| e.is_alive());
     entity_level.tick_spawning();
-    entity_level.clear_world_ref();
+    entity_level.clear_chunk_storage();
 }
 
 /// Simulation runner that manages the fixed timestep loop.

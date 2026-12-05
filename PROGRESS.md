@@ -14,8 +14,9 @@
   - ✅ **Test entities rendering** — Zombie, Pig, Chicken box meshes render alongside chunks in world view
   - ✅ **Borrow checker issues fixed** in client render path for entity rendering
   - ✅ **AI system integrated** — Goal selectors, pathfinding, movement, and spawning integrated into SimWorld tick loop
-  - ✅ **SimWorldPtr** — Thread-safe raw pointer wrapper for SimWorld to enable block lookups during entity ticking
-  - ⏳ Mob-specific AI behaviors (PanicGoal, BreedGoal, FloatGoal, RandomStrollGoal, LookAtPlayerGoal, etc.)
+  - ✅ **Unsafe SimWorldPtr REMOVED** — Replaced with safe `ChunkStorage` (Arc<Mutex<HashMap>>) shared between SimWorld and SimLevel for block lookups during entity ticking
+  - ✅ **Workspace unsafe_code lint RESTORED** — Now forbids unsafe code across workspace (was incorrectly set to "warn")
+  - ✅ **Mob-specific AI behaviors REGISTERED** — AnimalEntity and MonsterEntity now register appropriate goals (PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, FloatGoal, MeleeAttackGoal, HurtByTargetGoal, NearestAttackableTargetGoal)
   - ⏳ Mob spawning system (natural spawns, spawners, spawn conditions per biome)
   - ⏳ Protocol packets (entity metadata, spawn/despawn, movement, animations)
   - ⏳ Mob-specific models and animations
@@ -55,7 +56,7 @@
   - M5 complete: gameplay module structure created and wired into tick loop; 10 gameplay systems implemented (block breaking, inventory, health/hunger, fluids, fire, TNT, redstone, lighting, XP, crafting); `content-vanilla` expanded with 210 items (tools, armor, food, materials) via public API; reference extractors done (4 binaries), golden data generated (JSON only), parity scenarios created. Recipe extractor bugs fully fixed: group string pattern extraction, anvil ingredient counting (3 iron blocks + 4 iron ingots), function definition filtering, C++ cast expression handling (e.g., `(Item *)Item::bow`), source line number tracking. **Block breaking compilation fixed** (borrow checker resolved with two-pass data collection). **`faithful_bugs` feature flag implemented** (SPEC 3.3). **Fluids (water/lava flow, reactions), Fire (spread, ignition, eternal fire), Redstone (dust/torch/repeater/comparator, update priority), Lighting (sky/block propagation, day/night cycle), TNT (1352-ray, blast resistance), Crafting (JSON recipes, shaped/shapeless, groups), Inventory (armor/offhand/containers/item entities), Health/Hunger (exhaustion, regeneration, starvation, damage types, armor reduction)** systems implemented with LCE baseline values. **286 workspace tests pass**.
   - M6 complete: biome layer system (16 layers matching LCE reference), terrain generation (prepareHeights/buildSurfaces with 8-block noise sampling), structure features (Cave, Canyon, Village, Stronghold, MineShaft, Temple, Dungeon with A* pathfinding), decoration system (ores, trees, flowers, grass, reeds, cacti, waterlilies, mushrooms, pumpkins, springs). Nether (Hell biome, Fortress, Glowstone, Springs) and End (Sky biome, 18x18 fixed, Exit Portal) generation. World size presets (Classic/Small/Medium/Large/Infinite) with Nether scaling 3/3/6/8. Reference docs: `docs/reference/worldgen.md`. Parity harness: `parity/scenarios/worldgen/` + `parity/runner.rs` (5 passing tests: biome determinism, terrain determinism, biome block generation, overworld chunk generation, worldgen parity runner). `mclre-worldgen` lib compiles; no `rand` dependency; all 286 workspace tests pass.
 - **Working Directory:** `C:\Users\DJ\Desktop\mclre`
-- **Last Updated:** 2026-11-24 — M7 Mobs & AI: Entity rendering pipeline complete (dual bind groups), AI system integrated into SimWorld tick loop with GoalSelectors, PathFinder, and movement. Test entities (Zombie, Pig, Chicken box meshes) rendering alongside chunks. Borrow checker issues resolved using SimWorldPtr thread-safe wrapper. Ready for mob-specific AI behaviors and spawning system. **Remote: https://github.com/SlimyFrog123/mclre.git (main branch, CI running)**
+- **Last Updated:** 2026-12-04 — M7 Mobs & AI: Entity rendering pipeline complete (dual bind groups), AI system integrated with goal registration for AnimalEntity and MonsterEntity. **Unsafe SimWorldPtr REMOVED** — Replaced with safe `ChunkStorage` (Arc<Mutex<HashMap>>). **Workspace unsafe_code lint RESTORED to "forbid"**. Goal system now executes: PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, FloatGoal, MeleeAttackGoal, HurtByTargetGoal, NearestAttackableTargetGoal. Test entities (Zombie, Pig, Chicken box meshes) rendering alongside chunks. All 286+ workspace tests pass. **Remote: https://github.com/SlimyFrog123/mclre.git (main branch, CI running)**
 
 ### Immediate Next Actions (Start Here in Next Session)
 1. **Owner confirmations (non-blocking, but needed before dependent milestones):**
@@ -742,7 +743,18 @@
 
 ---
 
+### Session 33 — 2026-12-04 (M7: AI Goal System Integration, Safe ChunkStorage, Unsafe Code Removal)
+- **Goal:** Complete the M7 AI system by registering goals for AnimalEntity and MonsterEntity, remove unsafe SimWorldPtr, restore workspace unsafe_code forbid policy, and implement missing goal types (HurtByTargetGoal, NearestAttackableTargetGoal).
+- **Completed:**
+  1. **Removed unsafe SimWorldPtr** — Replaced raw pointer (`*const SimWorld`) with safe `ChunkStorage` type alias (`Arc<Mutex<HashMap<ChunkPos, ChunkColumn>>>`) shared between SimWorld and SimLevel for block lookups during entity ticking.
+  2. **Restored workspace unsafe_code lint to "forbid"** — The lint was incorrectly set to "warn"; now properly forbids unsafe code across all crates.
+  3. **Registered AI goals for AnimalEntity** — PanicGoal (priority 0), BreedGoal (1), FollowParentGoal (2), WaterAvoidingRandomStrollGoal (3), LookAtPlayerGoal (4), RandomLookAroundGoal (5), FloatGoal (6).
+  4. **Registered AI goals for MonsterEntity** — FloatGoal (0), MeleeAttackGoal (1), WaterAvoidingRandomStrollGoal (2), LookAtPlayerGoal (3), RandomLookAroundGoal (4); Target selectors: HurtByTargetGoal (0), NearestAttackableTargetGoal (1).
+  5. **Implemented missing goal types** — HurtByTargetGoal (retaliates against attackers) and NearestAttackableTargetGoal (targets nearby players).
+  6. **All workspace tests pass** — 286+ tests pass including new AI functionality.
+- **Verification Run:** `cargo check -p mclre-sim` (clean), `cargo test --workspace` (all pass).
+- **Blockers / Open Questions:** None — AI goal system now properly integrated and executing.
+- **Next Steps:** M7 — Implement mob spawning system (natural spawns, spawners, spawn conditions per biome), protocol packets for entity sync, mob-specific models and animations, parity tests against LCE reference.
 
-
-
+---
 
