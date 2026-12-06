@@ -3353,7 +3353,7 @@ impl SimLevel {
 
     /// Find a valid Y coordinate for water mob spawning at the given X,Z.
     /// Returns the Y coordinate of a valid water column, or None if not found.
-    fn find_water_spawn_y(&self, x: i32, z: i32, rng: &mut mclre_core::GameRandom) -> Option<i32> {
+    fn find_water_spawn_y(&mut self, x: i32, z: i32) -> Option<i32> {
         if let Some(chunk_storage) = &self.chunk_storage {
             let chunks = chunk_storage.lock();
             let chunk_pos = mclre_world::ChunkPos::from_block(x, z);
@@ -3446,8 +3446,7 @@ impl SimLevel {
             {
                 // Water mobs: search from sea level downward for valid water
                 // Reference: find a water column with sufficient depth
-                let rng = self.rng();
-                self.find_water_spawn_y(bx, bz, rng).unwrap_or(63)
+                self.find_water_spawn_y(bx, bz).unwrap_or(63)
             } else {
                 // Land mobs: spawn on top of the highest solid block (like LCE)
                 self.get_top_solid_block_y(bx, bz)
@@ -3661,14 +3660,14 @@ impl SimLevel {
     /// Check if light level is dark enough for monster spawn (sky light < 8).
     fn is_dark_enough_for_monster_spawn(&self, pos: mclre_world::BlockPos) -> bool {
         // LCE reference: monsters spawn at sky light level < 8
-        // If lighting data unavailable, treat as dark (conservative for monsters)
-        self.get_sky_light(pos).map_or(true, |light| light < 8)
+        // If lighting data unavailable, reject spawn - we cannot verify conditions.
+        self.get_sky_light(pos).map_or(false, |light| light < 8)
     }
 
     /// Check if light level is bright enough for creature spawn (sky light >= 9).
     fn is_bright_enough_for_creature_spawn(&self, pos: mclre_world::BlockPos) -> bool {
         // LCE reference: creatures spawn at sky light level >= 9
-        // If lighting data unavailable, treat as not bright enough (conservative for creatures)
+        // If lighting data unavailable, reject spawn - we cannot verify conditions.
         self.get_sky_light(pos).map_or(false, |light| light >= 9)
     }
 

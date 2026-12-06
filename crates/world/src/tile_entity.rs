@@ -29,9 +29,10 @@ pub type LevelEventFn = parking_lot::Mutex<dyn FnMut(u32, i32, i32, i32, i32) + 
 /// Context provided to tile entities during ticking for world access.
 pub struct TileEntityTickContext<'a> {
     pub rng: &'a mut GameRandom,
-    pub get_block: &'a dyn Fn(BlockPos) -> BlockStateId,
+    pub get_block: &'a dyn Fn(BlockPos) -> Option<BlockStateId>,
     pub get_sky_light: &'a dyn Fn(BlockPos) -> Option<u8>,
     pub get_nearest_player: &'a dyn Fn(f64, f64, f64, f64) -> Option<PlayerRef>,
+    pub count_nearby_entities: &'a dyn Fn(BlockPos, f64, mclre_core::EntityType) -> usize,
     pub add_entity: &'a AddEntityFn,
     pub level_event: &'a LevelEventFn,
 }
@@ -244,12 +245,18 @@ impl TileEntity for MobSpawnerTileEntity {
             return;
         };
 
-        // Count entities of the same type within spawn_range * 2 horizontally and 4 vertically
-        // We need to query the world for this - for now we'll use a simple approach
-        // Note: In a full implementation, this would query the entity storage
-        // The reference uses AABB grown by (spawnRange*2, 4, spawnRange*2) around the spawner
-        // Since we don't have direct access to entity storage here, we rely on the simulation
-        // to enforce this via the add_entity callback which can check.
+        // Count nearby entities of the same type within the spawner's range
+        // Reference: AABB grown by (spawnRange*2, 4, spawnRange*2) around the spawner
+        let spawner_pos = BlockPos::new(self.pos.x(), self.pos.y(), self.pos.z());
+        let nearby_count = (context.count_nearby_entities)(
+            spawner_pos,
+            self.spawn_range as f64 * 2.0,
+            entity_type,
+        );
+        if nearby_count >= self.max_nearby_entities as usize {
+            self.delay(context.rng);
+            return;
+        }
 
         let mut did_spawn = false;
 
@@ -269,20 +276,29 @@ impl TileEntity for MobSpawnerTileEntity {
             let below_pos = BlockPos::new(xp as i32, (yp - 1.0) as i32, zp as i32);
             let head_pos = BlockPos::new(xp as i32, (yp + 1.0) as i32, zp as i32);
 
-            // Position must be air
+            // Position must be air - reject if world data unavailable
             let block = (context.get_block)(spawn_pos);
+            let Some(block) = block else {
+                continue;
+            };
             if block != mclre_core::BlockStateId(0) {
                 continue;
             }
 
-            // Head space must be air
+            // Head space must be air - reject if world data unavailable
             let head_block = (context.get_block)(head_pos);
+            let Some(head_block) = head_block else {
+                continue;
+            };
             if head_block != mclre_core::BlockStateId(0) {
                 continue;
             }
 
-            // Block below must be solid
+            // Block below must be solid - reject if world data unavailable
             let below_block = (context.get_block)(below_pos);
+            let Some(below_block) = below_block else {
+                continue;
+            };
             if below_block == mclre_core::BlockStateId(0) {
                 continue;
             }
@@ -312,7 +328,10 @@ impl TileEntity for MobSpawnerTileEntity {
             );
 
             if is_monster {
-                let sky_light = (context.get_sky_light)(spawn_pos).unwrap_or(0);
+                let sky_light = (context.get_sky_light)(spawn_pos);
+                let Some(sky_light) = sky_light else {
+                    continue;
+                };
                 if sky_light >= 8 {
                     continue; // Too bright for monster spawn
                 }
@@ -330,7 +349,10 @@ impl TileEntity for MobSpawnerTileEntity {
             );
 
             if is_creature {
-                let sky_light = (context.get_sky_light)(spawn_pos).unwrap_or(15);
+                let sky_light = (context.get_sky_light)(spawn_pos);
+                let Some(sky_light) = sky_light else {
+                    continue;
+                };
                 if sky_light < 9 {
                     continue; // Too dark for creature spawn
                 }

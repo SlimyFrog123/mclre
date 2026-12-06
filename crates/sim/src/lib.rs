@@ -737,10 +737,10 @@ fn tick_tile_entities(
 
         // Tick each tile entity in this chunk
         for tile_entity in registry_lock.entities.values_mut() {
-            // Real block lookup using chunk storage
+            // Real block lookup using chunk storage - returns None for unavailable data
             let get_block = {
                 let chunk_storage = chunk_storage.clone();
-                move |pos: mclre_world::BlockPos| -> mclre_core::BlockStateId {
+                move |pos: mclre_world::BlockPos| -> Option<mclre_core::BlockStateId> {
                     let chunks = chunk_storage.lock();
                     let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
                     if let Some(chunk) = chunks.get(&chunk_pos) {
@@ -752,11 +752,11 @@ fn tick_tile_entities(
                                 pos.local_z(),
                             );
                             if let Ok(local) = local {
-                                return section.get(local);
+                                return Some(section.get(local));
                             }
                         }
                     }
-                    mclre_core::BlockStateId(0) // Air for out-of-bounds
+                    None // Unavailable world data
                 }
             };
 
@@ -800,6 +800,42 @@ fn tick_tile_entities(
                 None
             };
 
+            // // Create a snapshot of entities for the nearby count closure
+            let entities_snapshot: Vec<_> = entity_level
+                .entities
+                .iter()
+                .map(|e| (e.entity.entity_type, e.entity.position, e.is_alive()))
+                .collect();
+
+            // Count nearby entities of a specific type within an AABB
+            let count_nearby_entities = move |center: mclre_world::BlockPos,
+                                              range: f64,
+                                              entity_type: mclre_core::EntityType|
+                  -> usize {
+                let half_x = range * 2.0;
+                let half_y = 4.0;
+                let half_z = range * 2.0;
+                let min_x = center.x() as f64 - half_x;
+                let max_x = center.x() as f64 + half_x;
+                let min_y = center.y() as f64 - half_y;
+                let max_y = center.y() as f64 + half_y;
+                let min_z = center.z() as f64 - half_z;
+                let max_z = center.z() as f64 - half_z;
+
+                entities_snapshot
+                    .iter()
+                    .filter(|(et, pos, alive)| {
+                        *et == entity_type
+                            && *alive
+                            && pos.x >= min_x
+                            && pos.x <= max_x
+                            && pos.y >= min_y
+                            && pos.y <= max_y
+                            && pos.z >= min_z
+                            && pos.z <= max_z
+                    })
+                    .count()
+            };
             let add_entity = Mutex::new({
                 let entities_to_spawn = entities_to_spawn.clone();
                 move |spawn_data: EntitySpawnData| {
@@ -819,6 +855,7 @@ fn tick_tile_entities(
                 get_block: &get_block,
                 get_sky_light: &get_sky_light,
                 get_nearest_player: &get_nearest_player,
+                count_nearby_entities: &count_nearby_entities,
                 add_entity: &add_entity,
                 level_event: &level_event,
             };
@@ -1388,8 +1425,8 @@ mod tests {
         let player_positions = vec![(110.0, 64.0, 110.0)]; // Within 16 blocks
         let entities_to_spawn = Arc::new(Mutex::new(Vec::<EntitySpawnData>::new()));
 
-        let get_block = |_pos: mclre_world::BlockPos| -> mclre_core::BlockStateId {
-            mclre_core::BlockStateId(0) // Air
+        let get_block = |_pos: mclre_world::BlockPos| -> Option<mclre_core::BlockStateId> {
+            Some(mclre_core::BlockStateId(0)) // Air
         };
 
         let get_nearest_player = |x: f64, y: f64, z: f64, range: f64| -> Option<PlayerRef> {
@@ -1422,6 +1459,10 @@ mod tests {
             get_block: &get_block,
             get_sky_light: &|_pos: mclre_world::BlockPos| -> Option<u8> { None },
             get_nearest_player: &get_nearest_player,
+            count_nearby_entities: &|_center: mclre_world::BlockPos,
+                                     _range: f64,
+                                     _entity_type: mclre_core::EntityType|
+             -> usize { 0 },
             add_entity: &add_entity,
             level_event: &level_event,
         };
@@ -1449,8 +1490,8 @@ mod tests {
         let player_positions = vec![(200.0, 64.0, 200.0)]; // Outside 16 blocks
         let entities_to_spawn = Arc::new(Mutex::new(Vec::<EntitySpawnData>::new()));
 
-        let get_block = |_pos: mclre_world::BlockPos| -> mclre_core::BlockStateId {
-            mclre_core::BlockStateId(0)
+        let get_block = |_pos: mclre_world::BlockPos| -> Option<mclre_core::BlockStateId> {
+            Some(mclre_core::BlockStateId(0))
         };
 
         let get_nearest_player = |x: f64, y: f64, z: f64, range: f64| -> Option<PlayerRef> {
@@ -1483,6 +1524,10 @@ mod tests {
             get_block: &get_block,
             get_sky_light: &|_pos: mclre_world::BlockPos| -> Option<u8> { None },
             get_nearest_player: &get_nearest_player,
+            count_nearby_entities: &|_center: mclre_world::BlockPos,
+                                     _range: f64,
+                                     _entity_type: mclre_core::EntityType|
+             -> usize { 0 },
             add_entity: &add_entity,
             level_event: &level_event,
         };
@@ -1510,9 +1555,9 @@ mod tests {
 
         let entities_to_spawn = Arc::new(Mutex::new(Vec::<EntitySpawnData>::new()));
 
-        let get_block = |_pos: mclre_world::BlockPos| -> mclre_core::BlockStateId {
+        let get_block = |_pos: mclre_world::BlockPos| -> Option<mclre_core::BlockStateId> {
             // Return grass block for solid ground
-            mclre_core::BlockStateId(2)
+            Some(mclre_core::BlockStateId(2))
         };
 
         let get_nearest_player = |x: f64, y: f64, z: f64, range: f64| -> Option<PlayerRef> {
@@ -1546,6 +1591,10 @@ mod tests {
             get_block: &get_block,
             get_sky_light: &|_pos: mclre_world::BlockPos| -> Option<u8> { None },
             get_nearest_player: &get_nearest_player,
+            count_nearby_entities: &|_center: mclre_world::BlockPos,
+                                     _range: f64,
+                                     _entity_type: mclre_core::EntityType|
+             -> usize { 0 },
             add_entity: &add_entity,
             level_event: &level_event,
         };
