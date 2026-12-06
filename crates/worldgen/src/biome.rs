@@ -1,43 +1,77 @@
-//! Biome definitions matching LCE reference
+//! Biome definitions matching LCE reference.
+//!
+//! This module defines the 23 biome types from LCE TU19, their properties (temperature,
+//! downfall, height variation, surface materials), decoration parameters (trees, flowers,
+//! grass, etc.), and mob spawn tables. All values match the Java reference exactly.
 
 use crate::layer::{GeneratorType, Layer};
 use mclre_core::{EntityType, GameRandom};
 
-/// Biome IDs matching LCE reference
+/// Biome IDs matching LCE reference (23 biomes total).
+///
+/// Values correspond to the biome ID used in world generation and NBT data.
+/// The `BiomeCount` variant is hidden and used for array sizing.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BiomeId {
+    /// Deep ocean biome
     Ocean = 0,
+    /// Flat grasslands with occasional trees
     Plains = 1,
+    /// Sandy biome with cacti and dead bushes
     Desert = 2,
+    /// Mountainous terrain with stone and snow caps
     ExtremeHills = 3,
+    /// Dense forest with oak and birch trees
     Forest = 4,
+    /// Cold forest with spruce trees
     Taiga = 5,
+    /// Wet biome with water, lily pads, and swamp trees
     Swampland = 6,
+    /// River cutting through other biomes
     River = 7,
+    /// The Nether dimension
     Hell = 8,
+    /// The End dimension
     Sky = 9,
+    /// Ocean with ice surface
     FrozenOcean = 10,
+    /// River in cold regions
     FrozenRiver = 11,
+    /// Flat ice plains
     IcePlains = 12,
+    /// Ice-covered mountains
     IceMountains = 13,
+    /// Island with mycelium and mooshrooms
     MushroomIsland = 14,
+    /// Shore variant of mushroom island
     MushroomIslandShore = 15,
+    /// Sandy beach along ocean
     Beach = 16,
+    /// Hilly variant of desert
     DesertHills = 17,
+    /// Hilly variant of forest
     ForestHills = 18,
+    /// Hilly variant of taiga
     TaigaHills = 19,
+    /// Smaller extreme hills
     SmallExtremeHills = 20,
+    /// Dense jungle with tall trees
     Jungle = 21,
+    /// Hilly variant of jungle
     JungleHills = 22,
     #[doc(hidden)]
+    /// Sentinel value for array sizing (equals 23)
     BiomeCount = 23,
 }
 
 impl BiomeId {
+    /// Convert to u8 for array indexing.
     pub fn as_u8(self) -> u8 {
         self as u8
     }
+
+    /// Convert from u8, returning None if out of range.
     pub fn from_u8(id: u8) -> Option<Self> {
         if id < BiomeId::BiomeCount as u8 {
             // Safe because we validate id < BiomeCount and BiomeId is repr(u8)
@@ -71,6 +105,8 @@ impl BiomeId {
             None
         }
     }
+
+    /// Check if biome is oceanic (water-based).
     pub fn is_oceanic(self) -> bool {
         matches!(
             self,
@@ -85,16 +121,23 @@ impl std::fmt::Display for BiomeId {
     }
 }
 
-/// Mob spawn entry for biomes (matching LCE reference)
+/// Mob spawn entry for biomes (matching LCE reference).
+///
+/// Defines a mob type, its spawn weight, and min/max group size.
 #[derive(Debug, Clone, Copy)]
 pub struct BiomeSpawnEntry {
+    /// Entity type to spawn.
     pub entity_type: EntityType,
+    /// Spawn weight (higher = more frequent).
     pub weight: i32,
+    /// Minimum mobs per spawn attempt.
     pub min_count: i32,
+    /// Maximum mobs per spawn attempt.
     pub max_count: i32,
 }
 
 impl BiomeSpawnEntry {
+    /// Create a new spawn entry.
     pub fn new(entity_type: EntityType, weight: i32, min_count: i32, max_count: i32) -> Self {
         Self {
             entity_type,
@@ -105,43 +148,76 @@ impl BiomeSpawnEntry {
     }
 }
 
-/// Biome properties
+/// Biome properties.
+///
+/// Contains all parameters needed for biome generation: terrain shaping, surface materials,
+/// decoration (trees, flowers, etc.), and mob spawn tables.
 #[derive(Debug, Clone)]
 pub struct Biome {
+    /// Biome identifier.
     pub id: BiomeId,
+    /// Human-readable name.
     pub name: &'static str,
+    /// Temperature (0.0-2.0), affects snow/rain and biome coloring.
     pub temperature: f32,
+    /// Downfall/rainfall (0.0-1.0), affects vegetation and water.
     pub downfall: f32,
+    /// Base terrain depth (negative = below sea level).
     pub depth: f32,
+    /// Terrain height scale factor.
     pub scale: f32,
+    /// Top block material (block state ID).
     pub top_material: u8,
+    /// Filler block material (block state ID).
     pub filler_material: u8,
+    /// Minimum height for terrain.
     pub min_height: f32,
+    /// Maximum height for terrain.
     pub max_height: f32,
+    /// Biome color for maps (ARGB).
     pub color: u32,
     // Decoration counts (matching LCE BiomeDecorator)
+    /// Trees per chunk.
     pub tree_count: i32,
+    /// Flowers per chunk.
     pub flower_count: i32,
+    /// Tall grass per chunk.
     pub grass_count: i32,
+    /// Dead bushes per chunk.
     pub dead_bush_count: i32,
+    /// Mushrooms per chunk.
     pub mushroom_count: i32,
+    /// Reeds per chunk.
     pub reeds_count: i32,
+    /// Cacti per chunk.
     pub cactus_count: i32,
+    /// Sand patches per chunk.
     pub sand_count: i32,
+    /// Clay patches per chunk.
     pub clay_count: i32,
+    /// Gravel patches per chunk.
     pub gravel_count: i32,
+    /// Water lilies per chunk.
     pub waterlily_count: i32,
+    /// Huge mushrooms per chunk.
     pub huge_mushrooms: i32,
+    /// Whether liquids (water/lava) can generate.
     pub liquids: bool,
     // Mob spawn data (matching LCE reference)
+    /// Passive creature spawns (animals).
     pub spawn_creatures: Vec<BiomeSpawnEntry>,
+    /// Hostile monster spawns.
     pub spawn_monsters: Vec<BiomeSpawnEntry>,
+    /// Ambient spawns (bats, etc.).
     pub spawn_ambient: Vec<BiomeSpawnEntry>,
+    /// Water creature spawns (squid, fish).
     pub spawn_water_creatures: Vec<BiomeSpawnEntry>,
+    /// Water ambient spawns.
     pub spawn_water_ambient: Vec<BiomeSpawnEntry>,
 }
 
 impl Biome {
+    /// Create a new biome with default values.
     pub fn new(id: BiomeId, name: &'static str) -> Self {
         Self {
             id,
@@ -177,21 +253,29 @@ impl Biome {
             spawn_water_ambient: Vec::new(),
         }
     }
+
+    /// Get temperature (0.0-2.0).
     pub fn get_temperature(&self) -> f32 {
         self.temperature
     }
+
+    /// Get downfall/rainfall (0.0-1.0).
     pub fn get_downfall(&self) -> f32 {
         self.downfall
     }
+
+    /// Get downfall as integer (downfall * 65536).
     pub fn get_downfall_int(&self) -> i32 {
         (self.downfall * 65536.0) as i32
     }
+
+    /// Get temperature as integer (temperature * 65536).
     pub fn get_temperature_int(&self) -> i32 {
         (self.temperature * 65536.0) as i32
     }
 }
 
-/// Biome registry
+/// Internal biome registry (not public).
 struct BiomeRegistry {
     biomes: [Option<Biome>; BiomeId::BiomeCount as usize],
 }
@@ -205,17 +289,22 @@ impl BiomeRegistry {
         r.configure_spawn_data();
         r
     }
+
     fn register(&mut self, biome: Biome) -> &mut Biome {
         let id = biome.id as usize;
         self.biomes[id] = Some(biome);
         self.biomes[id].as_mut().unwrap()
     }
+
     fn get(&self, id: BiomeId) -> Option<&Biome> {
         self.biomes[id as usize].as_ref()
     }
+
     fn get_mut(&mut self, id: BiomeId) -> Option<&mut Biome> {
         self.biomes[id as usize].as_mut()
     }
+
+    /// Register all 23 biomes from LCE reference.
     fn register_all(&mut self) {
         // Register all 23 biomes from LCE reference
         let mut register = |id,
@@ -845,7 +934,7 @@ impl BiomeRegistry {
         );
     }
 
-    /// Configure mob spawn data for all biomes after registration
+    /// Configure mob spawn data for all biomes after registration.
     fn configure_spawn_data(&mut self) {
         use mclre_core::EntityType;
 

@@ -1,8 +1,16 @@
-//! Noise generation matching LCE reference (ImprovedNoise, PerlinNoise)
+//! Noise generation matching LCE reference (ImprovedNoise, PerlinNoise).
+//!
+//! This module implements the exact noise algorithms used by LCE TU19 for terrain generation.
+//! `ImprovedNoise` is a Perlin simplex-like noise with a 256-entry permutation table.
+//! `PerlinNoise` combines multiple octaves of `ImprovedNoise` for fractal Brownian motion.
 
 use mclre_core::GameRandom;
 
-/// Improved noise (Perlin simplex-like) matching reference exactly
+/// Improved noise (Perlin simplex-like) matching reference exactly.
+///
+/// Uses a 256-entry permutation table with 3D gradients. The implementation matches
+/// the Java `ImprovedNoise` class exactly, including the shuffle algorithm and
+/// gradient selection.
 #[derive(Debug, Clone)]
 pub struct ImprovedNoise {
     p: [i32; 512],
@@ -12,7 +20,9 @@ pub struct ImprovedNoise {
 }
 
 impl ImprovedNoise {
-    /// Create with a random seed
+    /// Create with a random seed.
+    ///
+    /// Initializes the permutation table and random offsets using the provided `GameRandom`.
     pub fn new(random: &mut GameRandom) -> Self {
         let mut noise = Self {
             p: [0; 512],
@@ -41,7 +51,9 @@ impl ImprovedNoise {
         }
     }
 
-    /// 3D noise function
+    /// 3D noise function.
+    ///
+    /// Returns a value in range [-1, 1] (approximately).
     pub fn noise(&self, x: f64, y: f64, z: f64) -> f64 {
         let x = x + self.xo;
         let y = y + self.yo;
@@ -101,7 +113,7 @@ impl ImprovedNoise {
         )
     }
 
-    /// 2D noise function
+    /// 2D noise function (convenience wrapper).
     pub fn noise2d(&self, x: f64, y: f64) -> f64 {
         self.noise(x, y, 0.0)
     }
@@ -137,7 +149,11 @@ impl ImprovedNoise {
         (if (h & 1) == 0 { u } else { -u }) + (if (h & 2) == 0 { v } else { -v })
     }
 
-    /// Add noise to a buffer (optimized for region generation)
+    /// Add noise to a buffer (optimized for region generation).
+    ///
+    /// Fills `buffer` with noise values for a 3D region. Optimized for the case
+    /// where `y_size == 1` (2D slice). The buffer must have at least
+    /// `x_size * y_size * z_size` elements.
     pub fn add(
         &self,
         buffer: &mut [f64],
@@ -284,7 +300,11 @@ impl ImprovedNoise {
     }
 }
 
-/// Perlin noise (multi-octave)
+/// Perlin noise (multi-octave).
+///
+/// Combines multiple `ImprovedNoise` instances at different frequencies (octaves)
+/// to create fractal Brownian motion. Each octave has half the frequency and
+/// half the amplitude of the previous one.
 #[derive(Debug, Clone)]
 pub struct PerlinNoise {
     levels: i32,
@@ -292,6 +312,11 @@ pub struct PerlinNoise {
 }
 
 impl PerlinNoise {
+    /// Create a new multi-octave noise generator.
+    ///
+    /// # Arguments
+    /// * `random` - RNG for seeding each octave.
+    /// * `levels` - Number of octaves (typically 4-8 for terrain).
     pub fn new(random: &mut GameRandom, levels: i32) -> Self {
         let mut noise_levels = Vec::with_capacity(levels as usize);
         for _ in 0..levels {
@@ -302,6 +327,8 @@ impl PerlinNoise {
             noise_levels,
         }
     }
+
+    /// Get 2D noise value at (x, y) with all octaves combined.
     pub fn get_value(&self, x: f64, y: f64) -> f64 {
         let mut value = 0.0;
         let mut pow = 1.0;
@@ -311,6 +338,8 @@ impl PerlinNoise {
         }
         value
     }
+
+    /// Get 3D noise value at (x, y, z) with all octaves combined.
     pub fn get_value_3d(&self, x: f64, y: f64, z: f64) -> f64 {
         let mut value = 0.0;
         let mut pow = 1.0;
@@ -320,6 +349,14 @@ impl PerlinNoise {
         }
         value
     }
+
+    /// Fill a 3D region buffer with noise.
+    ///
+    /// # Arguments
+    /// * `buffer` - Output buffer, must have at least `x_size * y_size * z_size` elements.
+    /// * `x, y, z` - Region origin in noise space.
+    /// * `x_size, y_size, z_size` - Region dimensions.
+    /// * `x_scale, y_scale, z_scale` - Scale factors for each axis.
     pub fn get_region(
         &self,
         buffer: &mut [f64],
@@ -373,6 +410,8 @@ impl PerlinNoise {
             pow /= 2.0;
         }
     }
+
+    /// Fill a 2D region buffer with noise (convenience wrapper).
     pub fn get_region_2d(
         &self,
         buffer: &mut [f64],

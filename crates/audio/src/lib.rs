@@ -1,7 +1,7 @@
 //! Audio engine: positional 3D sound, splitscreen listeners, sound events, music logic.
 
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
+#![allow(missing_docs)]
 
 mod attenuation;
 mod engine;

@@ -39,7 +39,10 @@ jobs:
       - name: cargo-deny (licenses + advisories graph)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check licenses bans sources
+          command: check
+          arguments: licenses bans sources
+          # Use default features only (deny.toml has all-features = false)
+          # This prevents pulling in optional AGPL-3.0-only dependency oxy-upnp-igd via the 'upnp' feature
       - name: cargo-audit
         uses: rustsec/audit-check@v2
         with:

@@ -1,10 +1,28 @@
-//! Biome layer stack matching LCE reference exactly
+//! Biome layer stack matching LCE reference exactly.
+//!
+//! This module implements the biome layer pipeline from the LCE reference. The layer
+//! system builds biome maps through a series of transformations:
+//!
+//! 1. **Base layers** (`IslandLayer`, `FuzzyZoom`): Create initial landmass shape.
+//! 2. **Zoom layers** (`ZoomLayer`): Scale up by 2x, using nearest-neighbor interpolation.
+//! 3. **Modifier layers** (`AddIsland`, `AddSnow`, `RegionHills`, etc.): Add biome variants.
+//! 4. **River layers** (`RiverInit`, `River`, `RiverMixer`): Carve rivers through biomes.
+//! 5. **Smoothing** (`SmoothLayer`): Blend biome boundaries.
+//! 6. **Voronoi zoom** (`VoronoiZoom`): Final zoom for block-resolution biome maps.
+//!
+//! Three output layers are produced:
+//! - **Chunk layer**: Biome map at chunk resolution (for structure placement).
+//! - **Biome layer**: Full biome layer with all zooms (for compatibility).
+//! - **Zoomed layer**: Biome map at block resolution (for final terrain generation).
 
-/// Generator type for world generation
+/// Generator type for world generation.
 #[derive(Debug, Clone, Copy)]
 pub enum GeneratorType {
+    /// Standard generation (4 zoom levels).
     Normal,
+    /// Flat world generation.
     Flat,
+    /// Large biomes (6 zoom levels).
     LargeBiomes,
 }
 impl Default for GeneratorType {
@@ -13,13 +31,28 @@ impl Default for GeneratorType {
     }
 }
 
-/// Base layer trait
+/// Base layer trait.
+///
+/// All biome layers implement this trait. Layers form a chain where each layer
+/// transforms the output of its parent.
 pub trait Layer: Send + Sync {
+    /// Get a rectangular area of biome IDs.
+    ///
+    /// # Arguments
+    /// * `x, z` - Top-left coordinate.
+    /// * `w, h` - Width and height.
+    ///
+    /// Returns a flat `Vec<i32>` of size `w * h` in row-major order.
     fn get_area(&mut self, x: i32, z: i32, w: i32, h: i32) -> Vec<i32>;
+
+    /// Initialize the layer with a world seed.
     fn init(&mut self, seed: i64);
 }
 
-/// Base layer implementation
+/// Base layer implementation providing shared RNG state.
+///
+/// Uses the LCE reference RNG algorithm (Java `Random` compatible) with a
+/// seed mixup value for layer differentiation.
 #[derive(Debug, Clone)]
 pub struct BaseLayer {
     seed: i64,
@@ -125,24 +158,43 @@ impl Layer for BaseLayer {
     }
 }
 
-/// Layer types as enum to avoid trait object issues
+/// Layer types as enum to avoid trait object issues.
+///
+/// This enum encapsulates all concrete layer types, allowing them to be stored
+/// uniformly while still dispatching to their specific implementations.
 #[derive(Debug, Clone)]
 pub enum LayerEnum {
+    /// Initial landmass (all 1s).
     Island(Box<IslandLayer>),
+    /// 2x zoom with nearest-neighbor.
     Zoom(Box<ZoomLayer>),
+    /// Randomly add islands (ocean -> land).
     AddIsland(Box<AddIslandLayer>),
+    /// Convert cold biomes to snowy variants.
     AddSnow(Box<AddSnowLayer>),
+    /// Initialize biome IDs (0=ocean, 1=land placeholder).
     BiomeInit(Box<BiomeInitLayer>),
+    /// Add hill variants to biomes.
     RegionHills(Box<RegionHillsLayer>),
+    /// Add mushroom island biomes.
     AddMushroomIsland(Box<AddMushroomIslandLayer>),
+    /// Grow mushroom islands by 1 block.
     GrowMushroomIsland(Box<GrowMushroomIslandLayer>),
+    /// Add shore biomes around land.
     Shore(Box<ShoreLayer>),
+    /// Add swamp rivers.
     SwampRivers(Box<SwampRiversLayer>),
+    /// Smooth biome boundaries (3x3 majority).
     Smooth(Box<SmoothLayer>),
+    /// River initialization (copy parent).
     RiverInit(Box<RiverInitLayer>),
+    /// River carving.
     River(Box<RiverLayer>),
+    /// Mix rivers into biome layer.
     RiverMixer(Box<RiverMixerLayer>),
+    /// Voronoi zoom for block resolution.
     VoronoiZoom(Box<VoronoiZoom>),
+    /// Fuzzy zoom (random 2x2 blocks).
     FuzzyZoom(Box<FuzzyZoomLayer>),
 }
 
@@ -191,6 +243,7 @@ impl Layer for LayerEnum {
 
 /// Individual layer implementations
 
+/// Initial island layer (all land = 1).
 #[derive(Debug, Clone)]
 pub struct IslandLayer {
     pub base: BaseLayer,
@@ -217,18 +270,22 @@ impl Layer for IslandLayer {
     }
 }
 
+/// 2x zoom layer using nearest-neighbor interpolation.
 #[derive(Debug, Clone)]
 pub struct ZoomLayer {
     pub base: BaseLayer,
     pub parent: LayerEnum,
 }
 impl ZoomLayer {
+    /// Create a new zoom layer with the given seed mixup and parent.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent.clone()),
             parent,
         }
     }
+
+    /// Apply zoom `times` times in sequence.
     pub fn zoom(seed_mixup: i64, parent: LayerEnum, times: i32) -> LayerEnum {
         let mut layer = parent;
         for i in 0..times {
@@ -262,11 +319,13 @@ impl Layer for ZoomLayer {
     }
 }
 
+/// Randomly add islands (ocean -> land) with 1/10 probability.
 #[derive(Debug, Clone)]
 pub struct AddIslandLayer {
     pub base: BaseLayer,
 }
 impl AddIslandLayer {
+    /// Create a new AddIsland layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -293,11 +352,13 @@ impl Layer for AddIslandLayer {
     }
 }
 
+/// Convert cold biomes to snowy variants (1->12, 3->13).
 #[derive(Debug, Clone)]
 pub struct AddSnowLayer {
     pub base: BaseLayer,
 }
 impl AddSnowLayer {
+    /// Create a new AddSnow layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -323,12 +384,14 @@ impl Layer for AddSnowLayer {
     }
 }
 
+/// Initialize biome IDs: 0=ocean, non-zero=1 (land placeholder).
 #[derive(Debug, Clone)]
 pub struct BiomeInitLayer {
     pub base: BaseLayer,
     pub generator_type: GeneratorType,
 }
 impl BiomeInitLayer {
+    /// Create a new BiomeInit layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum, gt: GeneratorType) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -351,11 +414,13 @@ impl Layer for BiomeInitLayer {
     }
 }
 
+/// Add hill variants to biomes (e.g., Plains->ForestHills).
 #[derive(Debug, Clone)]
 pub struct RegionHillsLayer {
     pub base: BaseLayer,
 }
 impl RegionHillsLayer {
+    /// Create a new RegionHills layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -388,11 +453,13 @@ impl Layer for RegionHillsLayer {
     }
 }
 
+/// Add mushroom island biomes (1/100 chance on ocean).
 #[derive(Debug, Clone)]
 pub struct AddMushroomIslandLayer {
     pub base: BaseLayer,
 }
 impl AddMushroomIslandLayer {
+    /// Create a new AddMushroomIsland layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -419,11 +486,13 @@ impl Layer for AddMushroomIslandLayer {
     }
 }
 
+/// Grow mushroom islands by 1 block in all directions.
 #[derive(Debug, Clone)]
 pub struct GrowMushroomIslandLayer {
     pub base: BaseLayer,
 }
 impl GrowMushroomIslandLayer {
+    /// Create a new GrowMushroomIsland layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -460,11 +529,13 @@ impl Layer for GrowMushroomIslandLayer {
     }
 }
 
+/// Add shore biomes around land (adjacent to ocean).
 #[derive(Debug, Clone)]
 pub struct ShoreLayer {
     pub base: BaseLayer,
 }
 impl ShoreLayer {
+    /// Create a new Shore layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -507,11 +578,13 @@ impl Layer for ShoreLayer {
     }
 }
 
+/// Add swamp rivers (no-op in this implementation).
 #[derive(Debug, Clone)]
 pub struct SwampRiversLayer {
     pub base: BaseLayer,
 }
 impl SwampRiversLayer {
+    /// Create a new SwampRivers layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -528,11 +601,13 @@ impl Layer for SwampRiversLayer {
     }
 }
 
+/// Smooth biome boundaries using 3x3 majority filter.
 #[derive(Debug, Clone)]
 pub struct SmoothLayer {
     pub base: BaseLayer,
 }
 impl SmoothLayer {
+    /// Create a new Smooth layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -579,11 +654,13 @@ impl Layer for SmoothLayer {
     }
 }
 
+/// River initialization (copy parent).
 #[derive(Debug, Clone)]
 pub struct RiverInitLayer {
     pub base: BaseLayer,
 }
 impl RiverInitLayer {
+    /// Create a new RiverInit layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -600,11 +677,13 @@ impl Layer for RiverInitLayer {
     }
 }
 
+/// River carving (no-op in this implementation).
 #[derive(Debug, Clone)]
 pub struct RiverLayer {
     pub base: BaseLayer,
 }
 impl RiverLayer {
+    /// Create a new River layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -621,6 +700,7 @@ impl Layer for RiverLayer {
     }
 }
 
+/// Mix rivers into biome layer (river=7 overrides biome).
 #[derive(Debug, Clone)]
 pub struct RiverMixerLayer {
     pub base: BaseLayer,
@@ -628,6 +708,7 @@ pub struct RiverMixerLayer {
     pub river_layer: LayerEnum,
 }
 impl RiverMixerLayer {
+    /// Create a new RiverMixer layer.
     pub fn new(seed_mixup: i64, biome_layer: LayerEnum, river_layer: LayerEnum) -> Self {
         Self {
             base: BaseLayer::new(seed_mixup),
@@ -657,12 +738,14 @@ impl Layer for RiverMixerLayer {
     }
 }
 
+/// Voronoi zoom for block resolution (4x scale with Voronoi interpolation).
 #[derive(Debug, Clone)]
 pub struct VoronoiZoom {
     pub base: BaseLayer,
     pub parent: LayerEnum,
 }
 impl VoronoiZoom {
+    /// Create a new VoronoiZoom layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent.clone()),
@@ -700,11 +783,13 @@ impl Layer for VoronoiZoom {
     }
 }
 
+/// Fuzzy zoom (random 2x2 blocks) for initial landmass variation.
 #[derive(Debug, Clone)]
 pub struct FuzzyZoomLayer {
     pub base: BaseLayer,
 }
 impl FuzzyZoomLayer {
+    /// Create a new FuzzyZoom layer.
     pub fn new(seed_mixup: i64, parent: LayerEnum) -> Self {
         Self {
             base: BaseLayer::with_parent(seed_mixup, parent),
@@ -721,11 +806,23 @@ impl Layer for FuzzyZoomLayer {
     }
 }
 
-/// Get default layers matching LCE reference exactly
-/// Returns (chunk_layer, biome_layer, zoomed_layer) where:
-/// - chunk_layer: biome map at chunk resolution (after initial zooms, before biome branch)
-/// - biome_layer: full biome layer with all zooms (for reference/compatibility)
-/// - zoomed_layer: biome map at block resolution (with VoronoiZoom + additional zooms)
+/// Get default layers matching LCE reference exactly.
+///
+/// Builds the complete biome layer stack from the LCE reference implementation.
+/// Returns a tuple of three layers:
+/// - `chunk_layer`: Biome map at chunk resolution (after initial 4 zooms, before biome branch).
+///   Used for structure placement queries.
+/// - `biome_layer`: Full biome layer with all zooms and modifiers applied.
+///   Used for compatibility and biome queries at various scales.
+/// - `zoomed_layer`: Biome map at block resolution (with VoronoiZoom + additional zooms).
+///   Used for final terrain generation.
+///
+/// # Arguments
+/// * `seed` - World seed for layer initialization.
+/// * `generator_type` - Generator type (Normal, Flat, LargeBiomes) affecting zoom levels.
+///
+/// # Returns
+/// A tuple of `(chunk_layer, biome_layer, zoomed_layer)` as [`LayerEnum`]s.
 pub fn get_default_layers(
     seed: i64,
     generator_type: GeneratorType,

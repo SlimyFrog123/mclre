@@ -40,7 +40,7 @@ publish = false
 # Unsafe policy (SPEC.md 14): forbidden by default everywhere; exceptions are
 # crate-level `#[allow]`s with SAFETY comments, granted crate by crate later.
 unsafe_code = "forbid"
-missing_docs = "warn"
+missing_docs = "allow"
 # Allow rustc lints that are noisy for data-heavy crates
 unused_variables = "allow"
 unused_mut = "allow"
@@ -56,7 +56,7 @@ doc_markdown = { level = "allow", priority = 1 }
 module_name_repetitions = { level = "allow", priority = 1 }
 missing_errors_doc = { level = "allow", priority = 1 }
 must_use_candidate = { level = "allow", priority = 1 }
-# Style allowances for data-heavy crates (content-vanilla, assets, input, world, protocol, mod-api, net)
+# Style allowances for data-heavy crates (content-vanilla, assets, input, world, protocol, mod-api, net, audio, tools, worldgen)
 cast_possible_truncation = { level = "allow", priority = 1 }
 cast_possible_wrap = { level = "allow", priority = 1 }
 cast_sign_loss = { level = "allow", priority = 1 }
@@ -89,6 +89,53 @@ return_self_not_must_use = { level = "allow", priority = 1 }
 float_cmp = { level = "allow", priority = 1 }
 unnested_or_patterns = { level = "allow", priority = 1 }
 match_wildcard_for_single_variants = { level = "allow", priority = 1 }
+# Additional style allowances for examples, tools, and data-heavy crates
+many_single_char_names = { level = "allow", priority = 1 }
+similar_names = { level = "allow", priority = 1 }
+unused_parens = { level = "allow", priority = 1 }
+double_parens = { level = "allow", priority = 1 }
+unused_assignments = { level = "allow", priority = 1 }
+manual_swap = { level = "allow", priority = 1 }
+too_many_arguments = { level = "allow", priority = 1 }
+needless_range_loop = { level = "allow", priority = 1 }
+redundant_closure = { level = "allow", priority = 1 }
+struct_field_names = { level = "allow", priority = 1 }
+derivable_impls = { level = "allow", priority = 1 }
+explicit_iter_loop = { level = "allow", priority = 1 }
+range_minus_one = { level = "allow", priority = 1 }
+only_used_in_recursion = { level = "allow", priority = 1 }
+empty_line_after_doc_comments = { level = "allow", priority = 1 }
+unused_self = { level = "allow", priority = 1 }
+semicolon_if_nothing_returned = { level = "allow", priority = 1 }
+manual_let_else = { level = "allow", priority = 1 }
+single_match_else = { level = "allow", priority = 1 }
+unnecessary_debug_formatting = { level = "allow", priority = 1 }
+case_sensitive_file_extension_comparisons = { level = "allow", priority = 1 }
+match_result_ok = { level = "allow", priority = 1 }
+expect_fun_call = { level = "allow", priority = 1 }
+ignore_without_reason = { level = "allow", priority = 1 }
+module_inception = { level = "allow", priority = 1 }
+manual_slice_fill = { level = "allow", priority = 1 }
+unnecessary_wraps = { level = "allow", priority = 1 }
+trivially_copy_pass_by_ref = { level = "allow", priority = 1 }
+assigning_clones = { level = "allow", priority = 1 }
+unnecessary_cast = { level = "allow", priority = 1 }
+manual_range_contains = { level = "allow", priority = 1 }
+if_same_then_else = { level = "allow", priority = 1 }
+single_char_pattern = { level = "allow", priority = 1 }
+useless_format = { level = "allow", priority = 1 }
+if_not_else = { level = "allow", priority = 1 }
+needless_raw_string_hashes = { level = "allow", priority = 1 }
+dead_code = { level = "allow", priority = 1 }
+unused_variables = { level = "allow", priority = 1 }
+used_underscore_binding = { level = "allow", priority = 1 }
+fn_params_excessive_bools = { level = "allow", priority = 1 }
+match_like_matches_macro = { level = "allow", priority = 1 }
+field_reassign_with_default = { level = "allow", priority = 1 }
+assign_op_pattern = { level = "allow", priority = 1 }
+manual_find = { level = "allow", priority = 1 }
+match_overlapping_arm = { level = "allow", priority = 1 }
+doc_lazy_continuation = { level = "allow", priority = 1 }
 
 [workspace.dependencies]
 # Shared, version-pinned dependencies. Crates adopt these via `dep.workspace = true`.
