@@ -688,7 +688,12 @@ fn run_ai_impl(
     entity_level.entities.retain(|e| e.is_alive());
 
     // Tick tile entities (mob spawners, etc.)
-    tick_tile_entities(entity_level, &tile_entity_storage, &spawn_contexts);
+    tick_tile_entities(
+        entity_level,
+        &tile_entity_storage,
+        &spawn_contexts,
+        &chunk_storage,
+    );
 
     // Run natural mob spawning with authoritative player contexts
     entity_level.tick_spawning(&spawn_contexts);
@@ -699,6 +704,7 @@ fn tick_tile_entities(
     entity_level: &mut SimLevel,
     tile_entity_storage: &TileEntityStorage,
     player_contexts: &[PlayerSpawnContext],
+    chunk_storage: &ChunkStorage,
 ) {
     use mclre_world::tile_entity::{
         AddEntityFn, EntitySpawnData, LevelEventFn, PlayerRef, TileEntityTickContext,
@@ -716,23 +722,65 @@ fn tick_tile_entities(
     let entities_to_spawn = Arc::new(Mutex::new(Vec::<EntitySpawnData>::new()));
     let level_events = Arc::new(Mutex::new(Vec::<(u32, i32, i32, i32, i32)>::new()));
 
+    // Get player positions for proximity checks
+    let player_positions: Vec<(f64, f64, f64)> = player_contexts
+        .iter()
+        .map(|p| (p.position.x, p.position.y, p.position.z))
+        .collect();
+
+    // Clone chunk storage for block/light lookups
+    let chunk_storage = chunk_storage.clone();
+
     for chunk_pos in chunk_positions {
         let registry = get_tile_entity_registry(tile_entity_storage, chunk_pos);
         let mut registry_lock = registry.lock();
 
-        // Get player positions for this chunk's vicinity
-        let player_positions: Vec<(f64, f64, f64)> = player_contexts
-            .iter()
-            .map(|p| (p.position.x, p.position.y, p.position.z))
-            .collect();
-
         // Tick each tile entity in this chunk
         for tile_entity in registry_lock.entities.values_mut() {
-            // Create a context for this tile entity
-            let get_block = |pos: mclre_world::BlockPos| -> mclre_core::BlockStateId {
-                // This would look up the block from the chunk storage
-                // For now, return air
-                mclre_core::BlockStateId(0)
+            // Real block lookup using chunk storage
+            let get_block = {
+                let chunk_storage = chunk_storage.clone();
+                move |pos: mclre_world::BlockPos| -> mclre_core::BlockStateId {
+                    let chunks = chunk_storage.lock();
+                    let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
+                    if let Some(chunk) = chunks.get(&chunk_pos) {
+                        let section_y = pos.pos.y.div_euclid(16) as usize;
+                        if let Some(section) = chunk.section(section_y) {
+                            let local = mclre_world::LocalPos::new(
+                                pos.local_x(),
+                                pos.local_y(),
+                                pos.local_z(),
+                            );
+                            if let Ok(local) = local {
+                                return section.get(local);
+                            }
+                        }
+                    }
+                    mclre_core::BlockStateId(0) // Air for out-of-bounds
+                }
+            };
+
+            // Real sky light lookup using chunk storage
+            let get_sky_light = {
+                let chunk_storage = chunk_storage.clone();
+                move |pos: mclre_world::BlockPos| -> Option<u8> {
+                    let chunks = chunk_storage.lock();
+                    let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
+                    if let Some(chunk) = chunks.get(&chunk_pos) {
+                        let section_y = pos.pos.y.div_euclid(16) as usize;
+                        if let Some(section) = chunk.section(section_y) {
+                            let local = mclre_world::LocalPos::new(
+                                pos.local_x(),
+                                pos.local_y(),
+                                pos.local_z(),
+                            );
+                            if let Ok(local) = local {
+                                return Some(section.sky_light(local));
+                            }
+                        }
+                    }
+                    None
+                }
             };
 
             let get_nearest_player = |x: f64, y: f64, z: f64, range: f64| -> Option<PlayerRef> {
@@ -769,6 +817,7 @@ fn tick_tile_entities(
             let tick_context = TileEntityTickContext {
                 rng: entity_level.rng(),
                 get_block: &get_block,
+                get_sky_light: &get_sky_light,
                 get_nearest_player: &get_nearest_player,
                 add_entity: &add_entity,
                 level_event: &level_event,
@@ -782,12 +831,68 @@ fn tick_tile_entities(
     for spawn_data in entities_to_spawn.lock().drain(..) {
         let mut entity = crate::MobEntity::new(spawn_data.entity_type, 0, spawn_data.position);
         entity.entity.yaw = spawn_data.yaw;
+
+        // Apply custom NBT data if present (from SpawnData/SpawnPotentials)
+        if let Some(nbt) = spawn_data.custom_nbt {
+            // Apply NBT data to entity
+            apply_entity_nbt(&mut entity, &nbt);
+        }
+
         entity_level.add_entity(entity);
     }
 
     // Process level events (in a full implementation, this would send packets)
     for _event in level_events.lock().drain(..) {
         // In a full implementation, this would send a level event packet
+    }
+}
+
+/// Apply custom NBT data to an entity (from SpawnData/SpawnPotentials).
+fn apply_entity_nbt(
+    entity: &mut crate::MobEntity,
+    nbt: &std::collections::HashMap<String, fastnbt::Value>,
+) {
+    use fastnbt::Value;
+
+    // Apply common entity NBT fields
+    if let Some(Value::Float(v)) = nbt.get("Health") {
+        entity.health = *v;
+        entity.max_health = entity.max_health.max(*v);
+    }
+    if let Some(Value::Int(v)) = nbt.get("Age") {
+        entity.age = *v as i32;
+        entity.is_baby = *v < 0;
+    }
+    if let Some(Value::Byte(_v)) = nbt.get("InLove") {
+        // InLove NBT would set the entity's love state
+        // For now, we just acknowledge the field
+    }
+    // Note: More NBT fields would be applied here as needed (attributes, equipment, etc.)
+
+    // For now, we log unhandled NBT keys for debugging
+    #[cfg(debug_assertions)]
+    {
+        for key in nbt.keys() {
+            if !matches!(
+                key.as_str(),
+                "Health"
+                    | "Age"
+                    | "InLove"
+                    | "LoveTime"
+                    | "UUID"
+                    | "Pos"
+                    | "Motion"
+                    | "Rotation"
+                    | "FallDistance"
+                    | "Fire"
+                    | "Air"
+                    | "OnGround"
+                    | "Attributes"
+                    | "Tags"
+            ) {
+                tracing::debug!("Unhandled entity NBT key from spawner: {}", key);
+            }
+        }
     }
 }
 
@@ -1315,6 +1420,7 @@ mod tests {
         let tick_context = TileEntityTickContext {
             rng: &mut rng,
             get_block: &get_block,
+            get_sky_light: &|_pos: mclre_world::BlockPos| -> Option<u8> { None },
             get_nearest_player: &get_nearest_player,
             add_entity: &add_entity,
             level_event: &level_event,
@@ -1375,6 +1481,7 @@ mod tests {
         let tick_context = TileEntityTickContext {
             rng: &mut rng,
             get_block: &get_block,
+            get_sky_light: &|_pos: mclre_world::BlockPos| -> Option<u8> { None },
             get_nearest_player: &get_nearest_player,
             add_entity: &add_entity,
             level_event: &level_event,
@@ -1437,6 +1544,7 @@ mod tests {
         let tick_context = TileEntityTickContext {
             rng: &mut rng,
             get_block: &get_block,
+            get_sky_light: &|_pos: mclre_world::BlockPos| -> Option<u8> { None },
             get_nearest_player: &get_nearest_player,
             add_entity: &add_entity,
             level_event: &level_event,

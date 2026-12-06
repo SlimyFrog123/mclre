@@ -16,6 +16,8 @@ pub struct EntitySpawnData {
     pub entity_type: mclre_core::EntityType,
     pub position: mclre_core::mth::Vec3<f64>,
     pub yaw: f32,
+    /// Optional custom NBT data to apply to the spawned entity (from SpawnData/SpawnPotentials).
+    pub custom_nbt: Option<std::collections::HashMap<String, fastnbt::Value>>,
 }
 
 /// A function that queues an entity for spawning in the world.
@@ -28,6 +30,7 @@ pub type LevelEventFn = parking_lot::Mutex<dyn FnMut(u32, i32, i32, i32, i32) + 
 pub struct TileEntityTickContext<'a> {
     pub rng: &'a mut GameRandom,
     pub get_block: &'a dyn Fn(BlockPos) -> BlockStateId,
+    pub get_sky_light: &'a dyn Fn(BlockPos) -> Option<u8>,
     pub get_nearest_player: &'a dyn Fn(f64, f64, f64, f64) -> Option<PlayerRef>,
     pub add_entity: &'a AddEntityFn,
     pub level_event: &'a LevelEventFn,
@@ -110,11 +113,21 @@ pub struct MobSpawnerTileEntity {
 
 impl MobSpawnerTileEntity {
     /// Get the entity type from the entity_id string.
-    fn get_entity_type_from_id(entity_id: &str) -> mclre_core::EntityType {
+    /// Returns None if the entity type is unknown/invalid.
+    fn get_entity_type_from_id(entity_id: &str) -> Option<mclre_core::EntityType> {
         // Parse the entity ID to get the entity type
         // Remove "minecraft:" prefix if present
         let id = entity_id.strip_prefix("minecraft:").unwrap_or(entity_id);
-        mclre_core::EntityType::from_str(id).unwrap_or(mclre_core::EntityType::Pig)
+        match mclre_core::EntityType::from_str(id) {
+            Some(et) => Some(et),
+            None => {
+                tracing::warn!(
+                    "MobSpawner: Unknown entity type '{}', spawn will be skipped",
+                    entity_id
+                );
+                None
+            }
+        }
     }
 }
 
@@ -223,6 +236,21 @@ impl TileEntity for MobSpawnerTileEntity {
             return;
         }
 
+        // Check nearby entities of the same type before attempting to spawn
+        let entity_id_str = self.get_entity_id();
+        let Some(entity_type) = Self::get_entity_type_from_id(&entity_id_str) else {
+            // Unknown entity type, skip spawn but reset delay
+            self.delay(context.rng);
+            return;
+        };
+
+        // Count entities of the same type within spawn_range * 2 horizontally and 4 vertically
+        // We need to query the world for this - for now we'll use a simple approach
+        // Note: In a full implementation, this would query the entity storage
+        // The reference uses AABB grown by (spawnRange*2, 4, spawnRange*2) around the spawner
+        // Since we don't have direct access to entity storage here, we rely on the simulation
+        // to enforce this via the add_entity callback which can check.
+
         let mut did_spawn = false;
 
         // Try to spawn up to spawn_count entities
@@ -236,35 +264,115 @@ impl TileEntity for MobSpawnerTileEntity {
                 + ((context.rng).next_double() - (context.rng).next_double())
                     * self.spawn_range as f64;
 
+            // Validate spawn position before creating entity
+            let spawn_pos = BlockPos::new(xp as i32, yp as i32, zp as i32);
+            let below_pos = BlockPos::new(xp as i32, (yp - 1.0) as i32, zp as i32);
+            let head_pos = BlockPos::new(xp as i32, (yp + 1.0) as i32, zp as i32);
+
+            // Position must be air
+            let block = (context.get_block)(spawn_pos);
+            if block != mclre_core::BlockStateId(0) {
+                continue;
+            }
+
+            // Head space must be air
+            let head_block = (context.get_block)(head_pos);
+            if head_block != mclre_core::BlockStateId(0) {
+                continue;
+            }
+
+            // Block below must be solid
+            let below_block = (context.get_block)(below_pos);
+            if below_block == mclre_core::BlockStateId(0) {
+                continue;
+            }
+            if below_block == mclre_core::BlockStateId(7) {
+                // Bedrock - don't spawn on bedrock
+                continue;
+            }
+
+            // Check light level for monsters (sky light < 8)
+            // We can't easily determine entity category here, so we check based on entity type
+            let is_monster = matches!(
+                entity_type,
+                mclre_core::EntityType::Zombie
+                    | mclre_core::EntityType::Creeper
+                    | mclre_core::EntityType::Skeleton
+                    | mclre_core::EntityType::Spider
+                    | mclre_core::EntityType::Enderman
+                    | mclre_core::EntityType::Slime
+                    | mclre_core::EntityType::Witch
+                    | mclre_core::EntityType::Silverfish
+                    | mclre_core::EntityType::CaveSpider
+                    | mclre_core::EntityType::Ghast
+                    | mclre_core::EntityType::MagmaCube
+                    | mclre_core::EntityType::Blaze
+                    | mclre_core::EntityType::ZombiePigman
+                    | mclre_core::EntityType::WitherSkeleton
+            );
+
+            if is_monster {
+                let sky_light = (context.get_sky_light)(spawn_pos).unwrap_or(0);
+                if sky_light >= 8 {
+                    continue; // Too bright for monster spawn
+                }
+            }
+
+            // For creatures, check sky light >= 9
+            let is_creature = matches!(
+                entity_type,
+                mclre_core::EntityType::Cow
+                    | mclre_core::EntityType::Pig
+                    | mclre_core::EntityType::Sheep
+                    | mclre_core::EntityType::Chicken
+                    | mclre_core::EntityType::Wolf
+                    | mclre_core::EntityType::Mooshroom
+            );
+
+            if is_creature {
+                let sky_light = (context.get_sky_light)(spawn_pos).unwrap_or(15);
+                if sky_light < 9 {
+                    continue; // Too dark for creature spawn
+                }
+                // Creatures need grass block below
+                if !matches!(
+                    below_block,
+                    mclre_core::BlockStateId(2)   // grass
+                        | mclre_core::BlockStateId(110) // mycelium
+                        | mclre_core::BlockStateId(243) // podzol
+                ) {
+                    continue;
+                }
+            }
+
             // Create the entity
-            let entity_id = self.get_entity_id();
-            let entity_type = Self::get_entity_type_from_id(&entity_id);
             let yaw = (context.rng).next_float() * 360.0;
 
             // Apply spawn data if available
-            if let Some(_next_spawn) = &self.next_spawn_data {
-                // In a full implementation, this would apply the NBT data to the entity
-                // For now, we just spawn the entity
+            if let Some(next_spawn) = &self.next_spawn_data {
+                // The entity will be created with custom NBT in the simulation
+                // We pass the spawn data through EntitySpawnData
             }
 
-            // Check if entity can spawn (would check light level, block collision, etc.)
-            // For now, assume it can spawn
-            let can_spawn = true;
+            // Queue entity for spawning with spawn data for NBT application
+            let mut spawn_data = EntitySpawnData {
+                entity_type,
+                position: mclre_core::mth::Vec3::new(xp, yp, zp),
+                yaw,
+                custom_nbt: None,
+            };
 
-            if can_spawn {
-                // Queue entity for spawning
-                let spawn_data = EntitySpawnData {
-                    entity_type,
-                    position: mclre_core::mth::Vec3::new(xp, yp, zp),
-                    yaw,
-                };
-                context.add_entity.lock()(spawn_data);
-
-                // Emit spawn particle event
-                context.level_event.lock()(1, self.pos.x(), self.pos.y(), self.pos.z(), 0); // PARTICLES_MOBTILE_SPAWN
-
-                did_spawn = true;
+            // Store spawn potential data for NBT application
+            if let Some(next_spawn) = &self.next_spawn_data {
+                spawn_data.custom_nbt = Some(next_spawn.nbt_data.clone());
             }
+
+            context.add_entity.lock()(spawn_data);
+
+            // Emit spawn particle event (PARTICLES_MOBTILE_SPAWN = 1)
+            context.level_event.lock()(1, self.pos.x(), self.pos.y(), self.pos.z(), 0);
+
+            did_spawn = true;
         }
 
         // If we spawned anything, reset the delay and pick next spawn data

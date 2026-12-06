@@ -27,7 +27,7 @@ parking_lot = { workspace = true }
 bevy_ecs = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+fastnbt = { workspace = true }
 
 [dev-dependencies]
 uuid = { workspace = true }
-fastnbt = { workspace = true }

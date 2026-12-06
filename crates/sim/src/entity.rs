@@ -481,9 +481,10 @@ impl<'a> EntityTickContext<'a> {
                 let section_y = pos.pos.y.div_euclid(16) as usize;
                 if let Some(section) = chunk.section(section_y) {
                     let local =
-                        mclre_world::LocalPos::new(pos.local_x(), pos.local_y(), pos.local_z())
-                            .ok()?;
-                    return Some(section.get(local));
+                        mclre_world::LocalPos::new(pos.local_x(), pos.local_y(), pos.local_z());
+                    if let Ok(local) = local {
+                        return Some(section.get(local));
+                    }
                 }
             }
         }
@@ -3308,6 +3309,115 @@ impl SimLevel {
         }
     }
 
+    /// Get the Y coordinate of the highest solid block at the given X,Z position.
+    /// Returns None if the chunk/section is not loaded or no solid block found.
+    fn get_top_solid_block_y(&self, x: i32, z: i32) -> Option<i32> {
+        if let Some(chunk_storage) = &self.chunk_storage {
+            let chunks = chunk_storage.lock();
+            let chunk_pos = mclre_world::ChunkPos::from_block(x, z);
+            if let Some(chunk) = chunks.get(&chunk_pos) {
+                let local_x = x & 15;
+                let local_z = z & 15;
+
+                // Search from top down (build height - 1 to 0)
+                for y in (0..chunk.height()).rev() {
+                    let section_y = (y >> 4) as usize;
+                    if let Some(section) = chunk.section(section_y) {
+                        let local_y = (y & 15) as u8;
+                        let local_pos =
+                            mclre_world::LocalPos::from_axes(local_x as u8, local_y, local_z as u8);
+                        let block_state = section.get(local_pos);
+                        // Check if block is solid (not air and not liquid)
+                        if block_state != mclre_core::BlockStateId(0)
+                            && !self.is_liquid_state(block_state)
+                        {
+                            return Some(y);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Check if a block state is a liquid.
+    fn is_liquid_state(&self, state: mclre_core::BlockStateId) -> bool {
+        matches!(
+            state,
+            mclre_core::BlockStateId(8)
+                | mclre_core::BlockStateId(9)
+                | mclre_core::BlockStateId(10)
+                | mclre_core::BlockStateId(11)
+        )
+    }
+
+    /// Find a valid Y coordinate for water mob spawning at the given X,Z.
+    /// Returns the Y coordinate of a valid water column, or None if not found.
+    fn find_water_spawn_y(&self, x: i32, z: i32, rng: &mut mclre_core::GameRandom) -> Option<i32> {
+        if let Some(chunk_storage) = &self.chunk_storage {
+            let chunks = chunk_storage.lock();
+            let chunk_pos = mclre_world::ChunkPos::from_block(x, z);
+            if let Some(chunk) = chunks.get(&chunk_pos) {
+                let local_x = x & 15;
+                let local_z = z & 15;
+
+                // Search from sea level (63) downward for water
+                // Reference: squid spawn in water columns 5+ blocks deep
+                for y in (0..=63).rev() {
+                    let section_y = (y >> 4) as usize;
+                    if let Some(section) = chunk.section(section_y) {
+                        let local_y = (y & 15) as u8;
+                        let local_pos =
+                            mclre_world::LocalPos::from_axes(local_x as u8, local_y, local_z as u8);
+                        let block_state = section.get(local_pos);
+                        if self.is_liquid_state(block_state) {
+                            // Check if there's sufficient water depth (5+ blocks)
+                            if self.has_water_depth(chunk, x, z, y, 5) {
+                                return Some(y);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Check if there are at least `min_depth` consecutive liquid blocks below (inclusive) the given Y.
+    fn has_water_depth(
+        &self,
+        chunk: &mclre_world::ChunkColumn,
+        x: i32,
+        z: i32,
+        start_y: i32,
+        min_depth: i32,
+    ) -> bool {
+        let mut depth = 0;
+        let local_x = x & 15;
+        let local_z = z & 15;
+
+        for y in (start_y - min_depth + 1..=start_y).rev() {
+            if y < 0 {
+                return false;
+            }
+            let section_y = (y >> 4) as usize;
+            if let Some(section) = chunk.section(section_y) {
+                let local_y = (y & 15) as u8;
+                let local_pos =
+                    mclre_world::LocalPos::from_axes(local_x as u8, local_y, local_z as u8);
+                let block_state = section.get(local_pos);
+                if self.is_liquid_state(block_state) {
+                    depth += 1;
+                } else {
+                    break;
+                }
+            } else {
+                return false;
+            }
+        }
+        depth >= min_depth
+    }
+
     /// Try to find a valid spawn position in the given chunk for the category.
     /// Returns the world position if found, None otherwise.
     fn try_find_spawn_position_in_chunk(
@@ -3321,21 +3431,31 @@ impl SimLevel {
         // LCE reference: get random position within chunk, then check spawn conditions
         // We try up to 3 positions per attempt (matching reference's inner loop)
         for _ in 0..3 {
-            let (x, y, z) = {
+            // Get random X/Z within chunk (scope the RNG borrow)
+            let (bx, bz) = {
                 let rng = self.rng();
-                let bx = chunk_x * 16 + rng.next_int_bound(16) as i32;
-                let bz = chunk_z * 16 + rng.next_int_bound(16) as i32;
-                // For land mobs, pick a random Y in the build height range
-                // For water mobs, we'll handle separately
-                let by = if config.category == MobCategory::WaterCreature
-                    || config.category == MobCategory::WaterAmbient
-                {
-                    rng.next_int_bound(64) as i32 // Water mobs spawn lower
-                } else {
-                    rng.next_int_bound(128) as i32 // Land mobs up to 128 (terrain height)
-                };
-                (bx as f64, by as f64, bz as f64)
+                (
+                    chunk_x * 16 + rng.next_int_bound(16) as i32,
+                    chunk_z * 16 + rng.next_int_bound(16) as i32,
+                )
             };
+
+            // Determine Y coordinate based on category
+            let by = if config.category == MobCategory::WaterCreature
+                || config.category == MobCategory::WaterAmbient
+            {
+                // Water mobs: search from sea level downward for valid water
+                // Reference: find a water column with sufficient depth
+                let rng = self.rng();
+                self.find_water_spawn_y(bx, bz, rng).unwrap_or(63)
+            } else {
+                // Land mobs: spawn on top of the highest solid block (like LCE)
+                self.get_top_solid_block_y(bx, bz)
+                    .map(|y| y + 1)
+                    .unwrap_or(64)
+            };
+
+            let (x, y, z) = (bx as f64, by as f64, bz as f64);
 
             // Check minimum distance from all players (24 blocks in LCE)
             let too_close = players.iter().any(|p| {
@@ -3391,10 +3511,14 @@ impl SimLevel {
 
         // Block below must be solid and not unbreakable (bedrock)
         let below_block = self.get_block(below_pos);
-        if below_block == Some(mclre_core::BlockStateId(0)) {
+        // Missing chunk/section means unavailable data - cannot validate as valid spawn
+        let Some(below_block) = below_block else {
+            return false;
+        };
+        if below_block == mclre_core::BlockStateId(0) {
             return false;
         }
-        if below_block == Some(mclre_core::BlockStateId(7)) {
+        if below_block == mclre_core::BlockStateId(7) {
             // Bedrock
             return false;
         }
@@ -3404,14 +3528,14 @@ impl SimLevel {
             return false;
         }
 
-        // For monsters, check light level (skylight < 8 typically)
+        // For monsters, check light level (sky light < 8)
         if category == MobCategory::Monster {
             if !self.is_dark_enough_for_monster_spawn(block_pos) {
                 return false;
             }
         }
 
-        // For creatures, check light level (skylight >= 9 typically) and grass block below
+        // For creatures, check light level (sky light >= 9) and grass block below
         if category == MobCategory::Creature {
             if !self.is_bright_enough_for_creature_spawn(block_pos) {
                 return false;
@@ -3433,16 +3557,23 @@ impl SimLevel {
 
         // Position must be water or air
         let block = self.get_block(block_pos);
-        if block != Some(mclre_core::BlockStateId(0))
-            && block != Some(mclre_core::BlockStateId(8))
-            && block != Some(mclre_core::BlockStateId(9))
+        // Missing chunk/section means unavailable data
+        let Some(block) = block else {
+            return false;
+        };
+        if block != mclre_core::BlockStateId(0)
+            && block != mclre_core::BlockStateId(8)
+            && block != mclre_core::BlockStateId(9)
         {
             return false;
         }
 
         // Head space must be air
         let head_block = self.get_block(head_pos);
-        if head_block != Some(mclre_core::BlockStateId(0)) {
+        let Some(head_block) = head_block else {
+            return false;
+        };
+        if head_block != mclre_core::BlockStateId(0) {
             return false;
         }
 
@@ -3480,36 +3611,69 @@ impl SimLevel {
     /// Check if a block position contains liquid.
     fn is_liquid(&self, pos: mclre_world::BlockPos) -> bool {
         let block = self.get_block(pos);
+        let Some(block) = block else {
+            return false;
+        };
         matches!(
             block,
-            Some(mclre_core::BlockStateId(8))
-                | Some(mclre_core::BlockStateId(9))
-                | Some(mclre_core::BlockStateId(10))
-                | Some(mclre_core::BlockStateId(11))
+            mclre_core::BlockStateId(8)
+                | mclre_core::BlockStateId(9)
+                | mclre_core::BlockStateId(10)
+                | mclre_core::BlockStateId(11)
         )
     }
 
-    /// Check if a block is grass.
+    /// Check if a block is grass (or other valid creature spawn surface).
     fn is_grass_block(&self, pos: mclre_world::BlockPos) -> bool {
-        // Grass block state ID would be looked up from registry
-        // For now, check for typical grass block (block state 2 in legacy)
-        matches!(self.get_block(pos), Some(mclre_core::BlockStateId(2)))
+        let block = self.get_block(pos);
+        let Some(block) = block else {
+            return false;
+        };
+        // Grass block, podzol, mycelium are valid spawn surfaces for creatures
+        // Block state IDs from legacy mapping: grass=2, podzol=243, mycelium=110
+        matches!(
+            block,
+            mclre_core::BlockStateId(2)   // grass_block
+                | mclre_core::BlockStateId(110) // mycelium
+                | mclre_core::BlockStateId(243) // podzol
+        )
+    }
+
+    /// Get sky light level at position (0-15).
+    fn get_sky_light(&self, pos: mclre_world::BlockPos) -> Option<u8> {
+        if let Some(chunk_storage) = &self.chunk_storage {
+            let chunks = chunk_storage.lock();
+            let chunk_pos = mclre_world::ChunkPos::from_block(pos.pos.x, pos.pos.z);
+            if let Some(chunk) = chunks.get(&chunk_pos) {
+                let section_y = pos.pos.y.div_euclid(16) as usize;
+                if let Some(section) = chunk.section(section_y) {
+                    let local =
+                        mclre_world::LocalPos::new(pos.local_x(), pos.local_y(), pos.local_z());
+                    if let Ok(local) = local {
+                        return Some(section.sky_light(local));
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Check if light level is dark enough for monster spawn (sky light < 8).
     fn is_dark_enough_for_monster_spawn(&self, pos: mclre_world::BlockPos) -> bool {
-        // In a full implementation, this would check sky light level at the position
-        // For now, we'll check if the block above is air (simplified)
-        // The reference checks actual light levels
-        true // Placeholder - full light system needed
+        // LCE reference: monsters spawn at sky light level < 8
+        // If lighting data unavailable, treat as dark (conservative for monsters)
+        self.get_sky_light(pos).map_or(true, |light| light < 8)
     }
 
     /// Check if light level is bright enough for creature spawn (sky light >= 9).
     fn is_bright_enough_for_creature_spawn(&self, pos: mclre_world::BlockPos) -> bool {
-        // Placeholder - full light system needed
-        true
+        // LCE reference: creatures spawn at sky light level >= 9
+        // If lighting data unavailable, treat as not bright enough (conservative for creatures)
+        self.get_sky_light(pos).map_or(false, |light| light >= 9)
     }
 
+    /// Get block at position, returning None if chunk/section is not loaded.
+    /// This distinguishes unavailable world data from actual air blocks.
     fn get_block(&self, pos: mclre_world::BlockPos) -> Option<mclre_core::BlockStateId> {
         if let Some(chunk_storage) = &self.chunk_storage {
             let chunks = chunk_storage.lock();
@@ -3518,13 +3682,15 @@ impl SimLevel {
                 let section_y = pos.pos.y.div_euclid(16) as usize;
                 if let Some(section) = chunk.section(section_y) {
                     let local =
-                        mclre_world::LocalPos::new(pos.local_x(), pos.local_y(), pos.local_z())
-                            .ok()?;
-                    return Some(section.get(local));
+                        mclre_world::LocalPos::new(pos.local_x(), pos.local_y(), pos.local_z());
+                    if let Ok(local) = local {
+                        return Some(section.get(local));
+                    }
                 }
             }
         }
-        Some(mclre_core::BlockStateId(0)) // Air
+        // Missing chunk or section: return None to indicate unavailable data
+        None
     }
 
     fn get_category(&self, entity_type: EntityType) -> MobCategory {
@@ -3557,8 +3723,7 @@ impl SimLevel {
     }
 
     fn spawn_entity_at(&mut self, entity_type: EntityType, pos: Vec3<f64>) {
-        let _id = self.add_entity(MobEntity::new(entity_type, self.entity_counter, pos));
-        self.entity_counter += 1;
-        // Entity will be processed in next tick
+        let _id = self.add_entity(MobEntity::new(entity_type, 0, pos));
+        // Entity will be processed in next tick; add_entity assigns unique ID
     }
 }
