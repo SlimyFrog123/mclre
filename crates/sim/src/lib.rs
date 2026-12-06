@@ -808,19 +808,30 @@ fn tick_tile_entities(
                 .collect();
 
             // Count nearby entities of a specific type within an AABB
+            // AABB is centered on the spawner position (spawner block + 0.5 offset for center)
+            // Horizontal: spawn_range * 2 in each direction (like reference: grow(spawnRange * 2))
+            // Vertical: 4 blocks in each direction (like reference: grow(4))
             let count_nearby_entities = move |center: mclre_world::BlockPos,
-                                              range: f64,
+                                              spawn_range: f64,
                                               entity_type: mclre_core::EntityType|
                   -> usize {
-                let half_x = range * 2.0;
+                // The spawner position is the block position, so center is at block + 0.5
+                let cx = center.x() as f64 + 0.5;
+                let cy = center.y() as f64 + 0.5;
+                let cz = center.z() as f64 + 0.5;
+
+                // Horizontal: spawn_range * 2 in each direction (reference: grow(spawnRange * 2))
+                let half_x = spawn_range * 2.0;
+                let half_z = spawn_range * 2.0;
+                // Vertical: 4 blocks in each direction (reference: grow(4))
                 let half_y = 4.0;
-                let half_z = range * 2.0;
-                let min_x = center.x() as f64 - half_x;
-                let max_x = center.x() as f64 + half_x;
-                let min_y = center.y() as f64 - half_y;
-                let max_y = center.y() as f64 + half_y;
-                let min_z = center.z() as f64 - half_z;
-                let max_z = center.z() as f64 - half_z;
+
+                let min_x = cx - half_x;
+                let max_x = cx + half_x;
+                let min_y = cy - half_y;
+                let max_y = cy + half_y;
+                let min_z = cz - half_z;
+                let max_z = cz + half_z;
 
                 entities_snapshot
                     .iter()

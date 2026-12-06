@@ -245,23 +245,24 @@ impl TileEntity for MobSpawnerTileEntity {
             return;
         };
 
-        // Count nearby entities of the same type within the spawner's range
-        // Reference: AABB grown by (spawnRange*2, 4, spawnRange*2) around the spawner
         let spawner_pos = BlockPos::new(self.pos.x(), self.pos.y(), self.pos.z());
-        let nearby_count = (context.count_nearby_entities)(
-            spawner_pos,
-            self.spawn_range as f64 * 2.0,
-            entity_type,
-        );
-        if nearby_count >= self.max_nearby_entities as usize {
-            self.delay(context.rng);
-            return;
-        }
 
         let mut did_spawn = false;
 
         // Try to spawn up to spawn_count entities
+        // Reference: nearby entity check is performed PER SPAWN ATTEMPT
         for _ in 0..self.spawn_count {
+            // Count nearby entities of the same type before each spawn attempt
+            // Reference: AABB grown by (spawnRange*2, 4, spawnRange*2) around the spawner
+            let nearby_count = (context.count_nearby_entities)(
+                spawner_pos,
+                self.spawn_range as f64, // Pass raw spawn_range; closure multiplies by 2
+                entity_type,
+            );
+            if nearby_count >= self.max_nearby_entities as usize {
+                self.delay(context.rng);
+                return;
+            }
             // Generate random spawn position within spawn_range
             let xp = self.pos.x() as f64
                 + ((context.rng).next_double() - (context.rng).next_double())
