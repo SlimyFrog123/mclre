@@ -288,6 +288,47 @@ pub enum SoundGroup {
     Anvil,
 }
 
+/// Gameplay properties for a block (non-shape-affecting).
+/// Grouped to reduce argument count in `BlockProperties::with_gameplay`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GameplayProperties {
+    /// Hardness in normal float units (scaled by 1000 internally).
+    /// Stored as integer thousandths to maintain Eq.
+    pub hardness_milli: i32,
+    /// Required tool tier to harvest.
+    pub harvest_tier: HarvestTier,
+    /// Required tool type to harvest.
+    pub harvest_tool: HarvestTool,
+    /// Light level emitted by the block (0-15).
+    pub light_emission: u8,
+    /// Whether the block is transparent to light.
+    pub transparent: bool,
+    /// Whether the block can be replaced by other blocks (e.g., tall grass).
+    pub replaceable: bool,
+    /// Sound group for breaking/placing/footsteps.
+    pub sound_group: SoundGroup,
+    /// Whether the block drops itself when harvested with Silk Touch.
+    pub silk_touch_drop: bool,
+    /// Optional particle color for the block (ARGB format).
+    pub particle_color: Option<u32>,
+}
+
+impl Default for GameplayProperties {
+    fn default() -> Self {
+        Self {
+            hardness_milli: 0,
+            harvest_tier: HarvestTier::Wood,
+            harvest_tool: HarvestTool::Hand,
+            light_emission: 0,
+            transparent: false,
+            replaceable: false,
+            sound_group: SoundGroup::Stone,
+            silk_touch_drop: false,
+            particle_color: None,
+        }
+    }
+}
+
 /// The property set of one block, declared at registration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockProperties {
@@ -369,35 +410,26 @@ impl BlockProperties {
     }
 
     /// Creates a block with custom gameplay properties.
-    /// `hardness` is in normal float units (will be scaled by 1000 internally).
     pub fn with_gameplay(
         properties: Vec<PropertyDefinition>,
-        hardness: f32,
-        harvest_tier: HarvestTier,
-        harvest_tool: HarvestTool,
-        light_emission: u8,
-        transparent: bool,
-        replaceable: bool,
-        sound_group: SoundGroup,
-        silk_touch_drop: bool,
-        particle_color: Option<u32>,
+        gameplay: GameplayProperties,
     ) -> Result<Self, StateError> {
         let mut base = Self::new(properties)?;
-        base.hardness = (hardness * 1000.0).round() as i32;
-        base.harvest_tier = harvest_tier;
-        base.harvest_tool = harvest_tool;
-        base.light_emission = light_emission;
-        base.transparent = transparent;
-        base.replaceable = replaceable;
-        base.sound_group = sound_group;
-        base.silk_touch_drop = silk_touch_drop;
-        base.particle_color = particle_color;
+        base.hardness = gameplay.hardness_milli;
+        base.harvest_tier = gameplay.harvest_tier;
+        base.harvest_tool = gameplay.harvest_tool;
+        base.light_emission = gameplay.light_emission;
+        base.transparent = gameplay.transparent;
+        base.replaceable = gameplay.replaceable;
+        base.sound_group = gameplay.sound_group;
+        base.silk_touch_drop = gameplay.silk_touch_drop;
+        base.particle_color = gameplay.particle_color;
         Ok(base)
     }
 
     /// Get hardness as a float (for gameplay calculations).
     pub fn hardness_f32(&self) -> f32 {
-        self.hardness as f32 / 1000.0
+        (self.hardness as f64 * 0.001) as f32
     }
 
     /// Total number of states this block has (product of value counts).

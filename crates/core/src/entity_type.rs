@@ -167,21 +167,53 @@ impl EntityType {
         match self {
             EntityType::Player => Self::PLAYER_WIDTH,
             EntityType::Chicken => 0.4,
-            EntityType::Cow => 0.9,
-            EntityType::Pig => 0.9,
-            EntityType::Sheep => 0.9,
-            EntityType::Wolf => 0.6,
-            EntityType::Villager => 0.6,
-            EntityType::Zombie => 0.6,
-            EntityType::Creeper => 0.6,
-            EntityType::Skeleton => 0.6,
+            EntityType::Cow | EntityType::Pig | EntityType::Sheep => 0.9,
             EntityType::Spider => 1.4,
-            EntityType::Enderman => 0.6,
             EntityType::Ghast => 4.0,
-            EntityType::Slime | EntityType::MagmaCube => 0.6,
-            EntityType::Blaze | EntityType::Witch => 0.6,
             EntityType::WitherSkeleton => 0.7,
-            _ => 0.6,
+            // All other entity types have width 0.6
+            EntityType::Wolf
+            | EntityType::Villager
+            | EntityType::Zombie
+            | EntityType::Creeper
+            | EntityType::Skeleton
+            | EntityType::Enderman
+            | EntityType::Blaze
+            | EntityType::Witch
+            | EntityType::Slime
+            | EntityType::MagmaCube
+            | EntityType::Squid
+            | EntityType::ZombiePigman
+            | EntityType::Silverfish
+            | EntityType::CaveSpider
+            | EntityType::EnderDragon
+            | EntityType::Wither
+            | EntityType::Arrow
+            | EntityType::Snowball
+            | EntityType::Fireball
+            | EntityType::EnderPearl
+            | EntityType::Egg
+            | EntityType::EyeOfEnder
+            | EntityType::Potion
+            | EntityType::ExperienceBottle
+            | EntityType::FireworkRocket
+            | EntityType::Boat
+            | EntityType::Minecart
+            | EntityType::ChestMinecart
+            | EntityType::FurnaceMinecart
+            | EntityType::TNTMinecart
+            | EntityType::HopperMinecart
+            | EntityType::ItemEntity
+            | EntityType::ExperienceOrb
+            | EntityType::LightningBolt
+            | EntityType::FallingBlock
+            | EntityType::ArmorStand
+            | EntityType::EndCrystal
+            | EntityType::LeashKnot
+            | EntityType::Painting
+            | EntityType::ItemFrame
+            | EntityType::Mooshroom
+            | EntityType::Bat => 0.6,
         }
     }
 
@@ -190,20 +222,50 @@ impl EntityType {
         match self {
             EntityType::Player => Self::PLAYER_HEIGHT,
             EntityType::Chicken => 0.7,
-            EntityType::Cow => 1.4,
-            EntityType::Pig => 0.9,
+            EntityType::Cow | EntityType::Mooshroom => 1.4,
+            EntityType::Pig | EntityType::Spider => 0.9,
             EntityType::Sheep => 1.3,
             EntityType::Wolf => 0.85,
             EntityType::Villager | EntityType::Zombie | EntityType::Witch => 1.95,
             EntityType::Creeper => 1.7,
             EntityType::Skeleton => 1.99,
-            EntityType::Spider => 0.9,
             EntityType::Enderman => 2.9,
             EntityType::Ghast => 4.0,
             EntityType::Slime | EntityType::MagmaCube => 0.6,
-            EntityType::Blaze => 1.8,
             EntityType::WitherSkeleton => 2.4,
-            _ => 1.8,
+            // All remaining entity types have height 1.8 (including Blaze)
+            EntityType::Blaze
+            | EntityType::Bat
+            | EntityType::Squid
+            | EntityType::ZombiePigman
+            | EntityType::Silverfish
+            | EntityType::CaveSpider
+            | EntityType::EnderDragon
+            | EntityType::Wither
+            | EntityType::Arrow
+            | EntityType::Snowball
+            | EntityType::Fireball
+            | EntityType::EnderPearl
+            | EntityType::Egg
+            | EntityType::EyeOfEnder
+            | EntityType::Potion
+            | EntityType::ExperienceBottle
+            | EntityType::FireworkRocket
+            | EntityType::Boat
+            | EntityType::Minecart
+            | EntityType::ChestMinecart
+            | EntityType::FurnaceMinecart
+            | EntityType::TNTMinecart
+            | EntityType::HopperMinecart
+            | EntityType::ItemEntity
+            | EntityType::ExperienceOrb
+            | EntityType::LightningBolt
+            | EntityType::FallingBlock
+            | EntityType::ArmorStand
+            | EntityType::EndCrystal
+            | EntityType::LeashKnot
+            | EntityType::Painting
+            | EntityType::ItemFrame => 1.8,
         }
     }
 
@@ -211,22 +273,55 @@ impl EntityType {
     pub fn get_eye_height(self) -> f32 {
         match self {
             EntityType::Player => Self::PLAYER_EYE_HEIGHT,
-            EntityType::Chicken => 0.42,
             EntityType::Cow => 1.05,
             EntityType::Pig | EntityType::Spider => 0.63,
             EntityType::Sheep => 0.91,
             EntityType::Wolf => 0.59,
-            EntityType::Villager
-            | EntityType::Zombie
-            | EntityType::Skeleton
-            | EntityType::Witch => 1.62,
             EntityType::Creeper => 1.445,
             EntityType::Enderman => 2.55,
             EntityType::Ghast => 2.6,
-            EntityType::Slime | EntityType::MagmaCube => 0.42,
-            EntityType::Blaze => 1.26,
-            EntityType::WitherSkeleton => 2.04,
-            _ => 1.62,
+            EntityType::Blaze | EntityType::WitherSkeleton => 1.26,
+            // All entity types with eye height 0.42
+            EntityType::Chicken
+            | EntityType::Slime
+            | EntityType::MagmaCube => 0.42,
+            // All entity types with eye height 1.62
+            EntityType::Villager
+            | EntityType::Zombie
+            | EntityType::Skeleton
+            | EntityType::Witch
+            | EntityType::Bat
+            | EntityType::Squid
+            | EntityType::ZombiePigman
+            | EntityType::Silverfish
+            | EntityType::CaveSpider
+            | EntityType::EnderDragon
+            | EntityType::Wither
+            | EntityType::Arrow
+            | EntityType::Snowball
+            | EntityType::Fireball
+            | EntityType::EnderPearl
+            | EntityType::Egg
+            | EntityType::EyeOfEnder
+            | EntityType::Potion
+            | EntityType::ExperienceBottle
+            | EntityType::FireworkRocket
+            | EntityType::Boat
+            | EntityType::Minecart
+            | EntityType::ChestMinecart
+            | EntityType::FurnaceMinecart
+            | EntityType::TNTMinecart
+            | EntityType::HopperMinecart
+            | EntityType::ItemEntity
+            | EntityType::ExperienceOrb
+            | EntityType::LightningBolt
+            | EntityType::FallingBlock
+            | EntityType::ArmorStand
+            | EntityType::EndCrystal
+            | EntityType::LeashKnot
+            | EntityType::Painting
+            | EntityType::ItemFrame
+            | EntityType::Mooshroom => 1.62,
         }
     }
 
@@ -272,8 +367,8 @@ impl EntityType {
     /// The box is centered horizontally on the position, with the bottom at the position's Y.
     /// This matches the LCE reference's entity bounding box construction.
     pub fn bounding_box_at(self, position: crate::mth::Vec3<f64>) -> crate::mth::AABB<f64> {
-        let width = self.get_width() as f64;
-        let height = self.get_height() as f64;
+        let width = f64::from(self.get_width());
+        let height = f64::from(self.get_height());
         let half_width = width / 2.0;
         let min =
             crate::mth::Vec3::new(position.x - half_width, position.y, position.z - half_width);
@@ -353,19 +448,17 @@ impl fmt::Display for EntityType {
     }
 }
 
-impl EntityType {
+impl std::str::FromStr for EntityType {
+    type Err = ();
+
     /// Parse an EntityType from a string identifier.
     /// Accepts both "minecraft:zombie" and "zombie" formats.
-    #[deprecated(
-        since = "0.1.0",
-        note = "Use `EntityType::from_str` via the `FromStr` trait instead"
-    )]
-    pub fn from_str(s: &str) -> Option<Self> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         // Strip "minecraft:" prefix if present
         let name = s.strip_prefix("minecraft:").unwrap_or(s);
 
         // Match against known entity types
-        Some(match name {
+        Ok(match name {
             "player" => EntityType::Player,
             "chicken" => EntityType::Chicken,
             "cow" => EntityType::Cow,
@@ -415,15 +508,7 @@ impl EntityType {
             "leash_knot" => EntityType::LeashKnot,
             "painting" => EntityType::Painting,
             "item_frame" => EntityType::ItemFrame,
-            _ => return None,
+            _ => return Err(()),
         })
-    }
-}
-
-impl std::str::FromStr for EntityType {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        EntityType::from_str(s).ok_or(())
     }
 }

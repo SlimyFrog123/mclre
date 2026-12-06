@@ -119,16 +119,13 @@ impl MobSpawnerTileEntity {
         // Parse the entity ID to get the entity type
         // Remove "minecraft:" prefix if present
         let id = entity_id.strip_prefix("minecraft:").unwrap_or(entity_id);
-        match mclre_core::EntityType::from_str(id) {
-            Some(et) => Some(et),
-            None => {
-                tracing::warn!(
-                    "MobSpawner: Unknown entity type '{}', spawn will be skipped",
-                    entity_id
-                );
-                None
-            }
-        }
+        id.parse::<mclre_core::EntityType>().ok().or_else(|| {
+            tracing::warn!(
+                "MobSpawner: Unknown entity type '{}', spawn will be skipped",
+                entity_id
+            );
+            None
+        })
     }
 }
 
