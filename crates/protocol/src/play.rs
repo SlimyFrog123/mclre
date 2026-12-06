@@ -6,6 +6,10 @@ use bytes::{Buf, BufMut, BytesMut};
 use uuid::Uuid;
 
 /// Play state packet IDs.
+///
+/// This module contains packet IDs and structures for the play state.
+/// Packet structures are protocol definitions and are largely self-documenting.
+#[allow(missing_docs)]
 pub mod packet_id {
     // Client -> Server
     pub const TELEPORT_CONFIRM: u8 = 0x00;

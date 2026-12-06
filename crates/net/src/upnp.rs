@@ -5,11 +5,14 @@
 //!
 //! Uses the oxy-upnp-igd crate which provides IGD (Internet Gateway Device)
 //! port mapping functionality with the smol async runtime.
+//!
+//! This module is only available when the `upnp` feature is enabled.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use tracing::{debug, error, info, warn};
 
+#[cfg(feature = "upnp")]
 use oxy_upnp_igd::{Gateway, Protocol as OxyProtocol, discover_gateways};
 use smol::Executor;
 
@@ -52,6 +55,9 @@ pub enum PortMappingProtocol {
 }
 
 /// UPnP port manager for automatic port forwarding.
+///
+/// This struct is only available when the `upnp` feature is enabled.
+#[cfg(feature = "upnp")]
 pub struct UpnpPortManager {
     gateway: Option<oxy_upnp_igd::Gateway>,
     external_ip: Option<std::net::IpAddr>,
@@ -60,6 +66,7 @@ pub struct UpnpPortManager {
     available: bool,
 }
 
+#[cfg(feature = "upnp")]
 impl UpnpPortManager {
     /// Create a new UPnP port manager.
     pub fn new() -> Self {
@@ -268,12 +275,14 @@ impl UpnpPortManager {
     }
 }
 
+#[cfg(feature = "upnp")]
 impl Default for UpnpPortManager {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(feature = "upnp")]
 impl Drop for UpnpPortManager {
     fn drop(&mut self) {
         self.cleanup_all();
@@ -281,6 +290,7 @@ impl Drop for UpnpPortManager {
 }
 
 /// Helper to create a UPnP port manager and map the default MCLRE port (25565).
+#[cfg(feature = "upnp")]
 pub fn setup_default_port_mapping(local_port: u16) -> UpnpResult<UpnpPortManager> {
     let mut manager = UpnpPortManager::new();
 
@@ -309,6 +319,7 @@ pub fn setup_default_port_mapping(local_port: u16) -> UpnpResult<UpnpPortManager
 
 /// Helper to get the public address for sharing with friends.
 /// Returns the external IP and port if UPnP is available.
+#[cfg(feature = "upnp")]
 pub fn get_public_address(manager: &UpnpPortManager, local_port: u16) -> Option<SocketAddr> {
     manager
         .external_ip()
@@ -317,12 +328,82 @@ pub fn get_public_address(manager: &UpnpPortManager, local_port: u16) -> Option<
 
 /// Helper to get the local IPv4 address that can reach the given gateway.
 /// This is needed for the AddPortMapping SOAP request.
+#[cfg(feature = "upnp")]
 fn get_local_ipv4_for_gateway(gateway: &oxy_upnp_igd::Gateway) -> Result<Ipv4Addr, String> {
     smol::block_on(async {
         oxy_upnp_igd::get_local_ipv4_for_gateway(gateway)
             .await
             .map_err(|e| e.to_string())
     })
+}
+
+// When the `upnp` feature is disabled, provide stub implementations
+#[cfg(not(feature = "upnp"))]
+pub struct UpnpPortManager {
+    // Empty struct when UPnP is disabled
+}
+
+#[cfg(not(feature = "upnp"))]
+impl UpnpPortManager {
+    pub fn new() -> Self {
+        Self {}
+    }
+
+    pub fn discover(&mut self, _timeout: Duration) -> UpnpResult<()> {
+        Err(UpnpError::NotAvailable(
+            "UPnP feature not enabled".to_string(),
+        ))
+    }
+
+    pub fn external_ip(&self) -> Option<std::net::IpAddr> {
+        None
+    }
+
+    pub fn is_available(&self) -> bool {
+        false
+    }
+
+    pub fn add_port_mapping(
+        &mut self,
+        _local_port: u16,
+        _external_port: u16,
+        _protocol: PortMappingProtocol,
+        _description: &str,
+    ) -> UpnpResult<u16> {
+        Err(UpnpError::NotAvailable(
+            "UPnP feature not enabled".to_string(),
+        ))
+    }
+
+    pub fn remove_port_mapping(
+        &mut self,
+        _external_port: u16,
+        _protocol: PortMappingProtocol,
+    ) -> UpnpResult<()> {
+        Err(UpnpError::NotAvailable(
+            "UPnP feature not enabled".to_string(),
+        ))
+    }
+
+    pub fn mapped_ports(&self) -> &[u16] {
+        &[]
+    }
+
+    pub fn cleanup_all(&mut self) {}
+}
+
+#[cfg(not(feature = "upnp"))]
+impl Default for UpnpPortManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(not(feature = "upnp"))]
+impl Drop for UpnpPortManager {
+    fn drop(&mut self) {
+        self.cleanup_all();
+    }
 }
 
 #[cfg(test)]

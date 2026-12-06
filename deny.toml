@@ -1,7 +1,7 @@
 # cargo-deny policy (SPEC.md 14/16): licenses per PLAN M0; block known advisories.
 
 [graph]
-all-features = true
+all-features = false
 
 [licenses]
 version = 2

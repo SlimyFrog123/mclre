@@ -10,6 +10,10 @@ description = "Transport layer: Transport trait, in-memory transport, QUIC LAN t
 [lints]
 workspace = true
 
+[features]
+default = []
+upnp = ["dep:oxy-upnp-igd"]
+
 [dependencies]
 bytes = { workspace = true }
 crossbeam-channel = { workspace = true }
@@ -18,5 +22,5 @@ mclre-identity = { path = "../identity" }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 mdns-sd = "0.10"
-oxy-upnp-igd = "0.1"
+oxy-upnp-igd = { version = "0.1", optional = true }
 smol = "1.0"

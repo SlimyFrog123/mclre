@@ -173,8 +173,9 @@ impl MobSpawnerTileEntity {
         if self.max_spawn_delay <= self.min_spawn_delay {
             self.spawn_delay = self.min_spawn_delay;
         } else {
-            let range = (self.max_spawn_delay - self.min_spawn_delay) as i32;
-            self.spawn_delay = self.min_spawn_delay + rng.next_int_bound(range) as i16;
+            let range = i32::from(self.max_spawn_delay - self.min_spawn_delay);
+            let delay = rng.next_int_bound(range);
+            self.spawn_delay = self.min_spawn_delay + i16::try_from(delay).unwrap_or(i16::MAX);
         }
 
         if !self.spawn_potentials.is_empty() {
@@ -212,10 +213,10 @@ impl TileEntity for MobSpawnerTileEntity {
         // Server-side logic (not client-side)
         // Check if a player is within the required range
         let player_nearby = (context.get_nearest_player)(
-            self.pos.x() as f64 + 0.5,
-            self.pos.y() as f64 + 0.5,
-            self.pos.z() as f64 + 0.5,
-            self.required_player_range as f64,
+            f64::from(self.pos.x()) + 0.5,
+            f64::from(self.pos.y()) + 0.5,
+            f64::from(self.pos.z()) + 0.5,
+            f64::from(self.required_player_range),
         )
         .is_some();
 
@@ -253,21 +254,21 @@ impl TileEntity for MobSpawnerTileEntity {
             // Reference: AABB grown by (spawnRange*2, 4, spawnRange*2) around the spawner
             let nearby_count = (context.count_nearby_entities)(
                 spawner_pos,
-                self.spawn_range as f64, // Pass raw spawn_range; closure multiplies by 2
+                f64::from(self.spawn_range), // Pass raw spawn_range; closure multiplies by 2
                 entity_type,
             );
-            if nearby_count >= self.max_nearby_entities as usize {
+            if nearby_count >= usize::try_from(self.max_nearby_entities).unwrap_or(usize::MAX) {
                 self.delay(context.rng);
                 return;
             }
             // Generate random spawn position within spawn_range
-            let xp = self.pos.x() as f64
+            let xp = f64::from(self.pos.x())
                 + ((context.rng).next_double() - (context.rng).next_double())
-                    * self.spawn_range as f64;
-            let yp = self.pos.y() as f64 + (context.rng).next_int_bound(3) as f64 - 1.0;
-            let zp = self.pos.z() as f64
+                    * f64::from(self.spawn_range);
+            let yp = f64::from(self.pos.y()) + f64::from((context.rng).next_int_bound(3)) - 1.0;
+            let zp = f64::from(self.pos.z())
                 + ((context.rng).next_double() - (context.rng).next_double())
-                    * self.spawn_range as f64;
+                    * f64::from(self.spawn_range);
 
             // Validate spawn position before creating entity
             let spawn_pos = BlockPos::new(xp as i32, yp as i32, zp as i32);
@@ -497,7 +498,7 @@ impl TileEntity for MobSpawnerTileEntity {
 
         let mut spawner = Self::new(pos);
         spawner.spawn_delay = match tag.get("Delay") {
-            Some(fastnbt::Value::Short(s)) => *s as i16,
+            Some(fastnbt::Value::Short(s)) => *s,
             _ => 20,
         };
         spawner.entity_id = match tag.get("EntityId") {
@@ -506,7 +507,7 @@ impl TileEntity for MobSpawnerTileEntity {
         };
 
         if let Some(fastnbt::Value::List(list)) = tag.get("SpawnPotentials") {
-            for item in list.iter() {
+            for item in list {
                 if let fastnbt::Value::Compound(compound) = item {
                     let properties = match compound.get("Properties") {
                         Some(fastnbt::Value::Compound(c)) => Some(c.clone()),
@@ -552,27 +553,27 @@ impl TileEntity for MobSpawnerTileEntity {
         }
 
         spawner.min_spawn_delay = match tag.get("MinSpawnDelay") {
-            Some(fastnbt::Value::Short(s)) => *s as i16,
+            Some(fastnbt::Value::Short(s)) => *s,
             _ => 200,
         };
         spawner.max_spawn_delay = match tag.get("MaxSpawnDelay") {
-            Some(fastnbt::Value::Short(s)) => *s as i16,
+            Some(fastnbt::Value::Short(s)) => *s,
             _ => 800,
         };
         spawner.spawn_count = match tag.get("SpawnCount") {
-            Some(fastnbt::Value::Short(s)) => *s as i16,
+            Some(fastnbt::Value::Short(s)) => *s,
             _ => 4,
         };
         spawner.max_nearby_entities = match tag.get("MaxNearbyEntities") {
-            Some(fastnbt::Value::Short(s)) => *s as i16,
+            Some(fastnbt::Value::Short(s)) => *s,
             _ => 6,
         };
         spawner.required_player_range = match tag.get("RequiredPlayerRange") {
-            Some(fastnbt::Value::Short(s)) => *s as i16,
+            Some(fastnbt::Value::Short(s)) => *s,
             _ => 16,
         };
         spawner.spawn_range = match tag.get("SpawnRange") {
-            Some(fastnbt::Value::Short(s)) => *s as i16,
+            Some(fastnbt::Value::Short(s)) => *s,
             _ => 4,
         };
 
@@ -583,6 +584,12 @@ impl TileEntity for MobSpawnerTileEntity {
 /// Tile entity registry for a chunk
 pub struct TileEntityRegistry {
     pub entities: HashMap<BlockPos, Box<dyn TileEntity>>,
+}
+
+impl Default for TileEntityRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TileEntityRegistry {
@@ -600,10 +607,18 @@ impl TileEntityRegistry {
         self.entities.remove(&pos)
     }
 
+    /// Gets a tile entity by position.
+    ///
+    /// # Panics
+    /// Never panics.
     pub fn get(&self, pos: BlockPos) -> Option<&dyn TileEntity> {
-        self.entities.get(&pos).map(|e| e.as_ref())
+        self.entities.get(&pos).map(std::convert::AsRef::as_ref)
     }
 
+    /// Gets a mutable reference to a tile entity by position.
+    ///
+    /// # Panics
+    /// Never panics.
     pub fn get_mut(&mut self, pos: BlockPos) -> Option<&mut dyn TileEntity> {
         // We need to use a workaround since we can't return a reference with a proper lifetime
         // from a HashMap lookup. We'll return a reference by using a two-step approach.
@@ -617,10 +632,10 @@ impl TileEntityRegistry {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &dyn TileEntity> {
-        self.entities.values().map(|e| e.as_ref())
+        self.entities.values().map(std::convert::AsRef::as_ref)
     }
 
-    pub fn iter_mut<F>(&mut self, mut f: F)
+    pub fn for_each_mut<F>(&mut self, mut f: F)
     where
         F: FnMut(&mut dyn TileEntity),
     {
@@ -648,7 +663,10 @@ impl TileEntityRegistry {
 /// Global tile entity storage for the world
 pub type TileEntityStorage = Arc<Mutex<HashMap<ChunkPos, Arc<Mutex<TileEntityRegistry>>>>>;
 
-/// Get or create tile entity registry for a chunk
+/// Get or create tile entity registry for a chunk.
+///
+/// # Panics
+/// Panics if the storage lock is poisoned or if the entry was not created.
 pub fn get_tile_entity_registry(
     storage: &TileEntityStorage,
     chunk_pos: ChunkPos,

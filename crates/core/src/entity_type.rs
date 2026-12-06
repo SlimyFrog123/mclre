@@ -282,9 +282,7 @@ impl EntityType {
             EntityType::Ghast => 2.6,
             EntityType::Blaze | EntityType::WitherSkeleton => 1.26,
             // All entity types with eye height 0.42
-            EntityType::Chicken
-            | EntityType::Slime
-            | EntityType::MagmaCube => 0.42,
+            EntityType::Chicken | EntityType::Slime | EntityType::MagmaCube => 0.42,
             // All entity types with eye height 1.62
             EntityType::Villager
             | EntityType::Zombie

@@ -8,6 +8,10 @@
 //!
 //! This crate covers blocks (M1) and items (M5) for the baseline profile.
 
+#![allow(missing_docs)]
+#![allow(clippy::match_same_arms)]
+#![allow(clippy::missing_panics_doc)]
+
 use mclre_core::{
     BlockProperties, BlockStateModel, Identifier, ParseError, PropertyDefinition, Registry,
     RegistryError, StateError,
@@ -484,8 +488,10 @@ fn block_table() -> Result<Vec<(&'static str, BlockProperties)>, ContentError> {
         (
             "minecraft:oak_leaves",
             BlockProperties::with_gameplay(
-                vec![PropertyDefinition::int("distance", 1, 7),
-                    PropertyDefinition::bool("persistent"),],
+                vec![
+                    PropertyDefinition::int("distance", 1, 7),
+                    PropertyDefinition::bool("persistent"),
+                ],
                 GameplayProperties {
                     hardness_milli: 200,
                     harvest_tier: HarvestTier::Wood,
@@ -588,7 +594,8 @@ fn block_table() -> Result<Vec<(&'static str, BlockProperties)>, ContentError> {
             "minecraft:oak_stairs",
             // 4 facings x 2 halves x 5 shapes = 40 states.
             BlockProperties::with_gameplay(
-                vec![facing(),
+                vec![
+                    facing(),
                     PropertyDefinition::enumeration("half", ["bottom", "top"]),
                     PropertyDefinition::enumeration(
                         "shape",
@@ -599,7 +606,8 @@ fn block_table() -> Result<Vec<(&'static str, BlockProperties)>, ContentError> {
                             "outer_left",
                             "outer_right",
                         ],
-                    ),],
+                    ),
+                ],
                 GameplayProperties {
                     hardness_milli: 2000,
                     harvest_tier: HarvestTier::Wood,

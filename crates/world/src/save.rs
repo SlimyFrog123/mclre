@@ -63,6 +63,7 @@ pub enum SaveError {
     UnsupportedDataVersion(i32),
 }
 
+/// Result type for save operations.
 pub type Result<T> = std::result::Result<T, SaveError>;
 
 /// Configuration for autosave behavior.

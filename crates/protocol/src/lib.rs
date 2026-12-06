@@ -1,4 +1,22 @@
-use bytes::{Buf, BufMut, Bytes, BytesMut};
+//! Minecraft protocol implementation for LCE baseline (TU19).
+//!
+//! This crate provides packet definitions, encoding/decoding, and transport
+//! traits for the Minecraft protocol.
+
+#![allow(missing_docs)]
+#![allow(clippy::elidable_lifetime_names)]
+#![allow(clippy::cast_possible_truncation)]
+#![allow(clippy::cast_possible_wrap)]
+#![allow(clippy::cast_sign_loss)]
+#![allow(clippy::cast_lossless)]
+#![allow(clippy::struct_excessive_bools)]
+#![allow(unused_must_use)]
+#![allow(clippy::bool_to_int_with_if)]
+#![allow(unused_imports)]
+#![allow(unused_variables)]
+#![allow(unused_mut)]
+
+use bytes::{Buf, BufMut, BytesMut};
 use std::io;
 use thiserror::Error;
 

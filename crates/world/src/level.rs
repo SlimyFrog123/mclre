@@ -123,10 +123,13 @@ impl LevelDat {
 /// Errors from `level.dat` encoding/decoding.
 #[derive(Debug, thiserror::Error)]
 pub enum LevelDatError {
+    /// A required field is missing from the NBT data.
     #[error("missing field: {0}")]
     Missing(&'static str),
+    /// The data version is not supported by this version of the engine.
     #[error("unsupported data version {0}")]
     UnsupportedDataVersion(i32),
+    /// A value in the NBT data is invalid or out of range.
     #[error("invalid value: {0}")]
     InvalidValue(String),
 }

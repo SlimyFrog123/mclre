@@ -1,5 +1,13 @@
 //! Asset loading: virtual filesystem layering, content/resource packs, atlas building, localization.
 
+#![allow(missing_docs)]
+#![allow(clippy::cast_precision_loss)]
+#![allow(clippy::map_unwrap_or)]
+#![allow(clippy::manual_strip)]
+#![allow(clippy::items_after_statements)]
+#![allow(clippy::uninlined_format_args)]
+#![allow(clippy::unnecessary_map_or)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -1,5 +1,8 @@
 //! Input abstraction: keyboard/mouse/gamepad actions, per-player device bindings (LCE-style layouts).
 
+#![allow(missing_docs)]
+#![allow(clippy::option_map_unit_fn)]
+
 use std::collections::HashMap;
 
 use gilrs::{Button, Gilrs};

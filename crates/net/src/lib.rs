@@ -1,3 +1,7 @@
+//! Transport layer: Transport trait, in-memory transport, UDP LAN transport, LAN discovery.
+
+#![allow(missing_docs)]
+
 use bytes::BytesMut;
 use crossbeam_channel::{self, Receiver, Sender, TryRecvError};
 use mclre_protocol::{Decode, Encode, ProtocolError};
@@ -7,7 +11,10 @@ use tracing::{debug, info, trace, warn};
 
 mod udp_transport;
 pub use udp_transport::*;
+
+#[cfg(feature = "upnp")]
 mod upnp;
+#[cfg(feature = "upnp")]
 pub use upnp::*;
 
 // Re-export ServiceInfo from mdns_sd for client use

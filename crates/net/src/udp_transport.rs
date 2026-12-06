@@ -455,13 +455,18 @@ mod tests {
         let test_data = bytes::BytesMut::from("Hello, World!");
         transport1.send(test_data.clone()).unwrap();
 
-        // Give it a moment to arrive
-        std::thread::sleep(std::time::Duration::from_millis(10));
-
-        match recv2.try_recv() {
-            Ok(received) => assert_eq!(received, test_data),
-            Err(crossbeam_channel::TryRecvError::Empty) => panic!("No data received"),
-            Err(e) => panic!("Error receiving: {:?}", e),
+        // Give it a moment to arrive - use longer timeout and retry loop
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            match recv2.try_recv() {
+                Ok(received) => {
+                    assert_eq!(received, test_data);
+                    return;
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => continue,
+                Err(e) => panic!("Error receiving: {:?}", e),
+            }
         }
+        panic!("No data received within timeout");
     }
 }

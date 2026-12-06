@@ -1,3 +1,10 @@
+//! Player identity management for MCLRE.
+//!
+//! This crate provides types for representing player identities, including
+//! local slots, UUIDs, and entitlement verification.
+
+#![allow(missing_docs)]
+
 use std::fmt;
 use uuid::Uuid;
 

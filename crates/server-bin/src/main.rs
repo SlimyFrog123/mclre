@@ -367,6 +367,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Handle UPnP setup if enabled
+    #[cfg(feature = "upnp")]
     let _upnp_manager: Option<mclre_net::UpnpPortManager> = if upnp {
         info!("UPnP enabled, attempting to discover gateway...");
         match mclre_net::setup_default_port_mapping(config.lan_port) {
@@ -389,6 +390,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     } else {
         info!("UPnP disabled");
+        None
+    };
+
+    #[cfg(not(feature = "upnp"))]
+    let _upnp_manager: Option<()> = {
+        info!("UPnP feature not compiled in");
         None
     };
 

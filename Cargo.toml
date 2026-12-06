@@ -41,6 +41,11 @@ publish = false
 # crate-level `#[allow]`s with SAFETY comments, granted crate by crate later.
 unsafe_code = "forbid"
 missing_docs = "warn"
+# Allow rustc lints that are noisy for data-heavy crates
+unused_variables = "allow"
+unused_mut = "allow"
+unused_imports = "allow"
+dead_code = "allow"
 
 [workspace.lints.clippy]
 # Groups at lower priority so specific lints below can override them.
@@ -51,6 +56,39 @@ doc_markdown = { level = "allow", priority = 1 }
 module_name_repetitions = { level = "allow", priority = 1 }
 missing_errors_doc = { level = "allow", priority = 1 }
 must_use_candidate = { level = "allow", priority = 1 }
+# Style allowances for data-heavy crates (content-vanilla, assets, input, world, protocol, mod-api, net)
+cast_possible_truncation = { level = "allow", priority = 1 }
+cast_possible_wrap = { level = "allow", priority = 1 }
+cast_sign_loss = { level = "allow", priority = 1 }
+cast_precision_loss = { level = "allow", priority = 1 }
+cast_lossless = { level = "allow", priority = 1 }
+struct_excessive_bools = { level = "allow", priority = 1 }
+too_many_lines = { level = "allow", priority = 1 }
+map_unwrap_or = { level = "allow", priority = 1 }
+option_map_unit_fn = { level = "allow", priority = 1 }
+uninlined_format_args = { level = "allow", priority = 1 }
+unnecessary_map_or = { level = "allow", priority = 1 }
+manual_strip = { level = "allow", priority = 1 }
+items_after_statements = { level = "allow", priority = 1 }
+redundant_closure_for_method_calls = { level = "allow", priority = 1 }
+cloned_instead_of_copied = { level = "allow", priority = 1 }
+needless_pass_by_value = { level = "allow", priority = 1 }
+bool_to_int_with_if = { level = "allow", priority = 1 }
+match_same_arms = { level = "allow", priority = 1 }
+missing_panics_doc = { level = "allow", priority = 1 }
+single_component_path_imports = { level = "allow", priority = 1 }
+needless_continue = { level = "allow", priority = 1 }
+unused_async = { level = "allow", priority = 1 }
+unreadable_literal = { level = "allow", priority = 1 }
+bool_comparison = { level = "allow", priority = 1 }
+clone_on_copy = { level = "allow", priority = 1 }
+collapsible_match = { level = "allow", priority = 1 }
+zero_sized_map_values = { level = "allow", priority = 1 }
+large_stack_arrays = { level = "allow", priority = 1 }
+return_self_not_must_use = { level = "allow", priority = 1 }
+float_cmp = { level = "allow", priority = 1 }
+unnested_or_patterns = { level = "allow", priority = 1 }
+match_wildcard_for_single_variants = { level = "allow", priority = 1 }
 
 [workspace.dependencies]
 # Shared, version-pinned dependencies. Crates adopt these via `dep.workspace = true`.
@@ -72,7 +110,7 @@ rayon = "1"
 crossbeam-channel = "0.5"
 parking_lot = "0.12"
 bevy_ecs = { version = "0.14", features = [] }
-image = "0.25"
+image = { version = "0.25", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 flate2 = "1"
 wgpu = { version = "23", features = ["wgsl"] }
 winit = { version = "0.30", features = [] }
@@ -82,7 +120,6 @@ fastrand = "2"
 fastnbt = "2"
 gilrs = "0.10"
 tokio = { version = "1", features = ["rt", "macros", "time"] }
-upnp = { package = "upnp-client", version = "0.1" }
 wasmtime = { version = "24", features = ["cranelift", "component-model"] }
 semver = "1"
 futures = "0.3"

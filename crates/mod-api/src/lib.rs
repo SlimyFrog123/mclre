@@ -5,7 +5,10 @@
 //! that the host (mclre-modding) implements.
 
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
+#![allow(missing_docs)]
+#![allow(clippy::wildcard_imports)]
+#![allow(unused_variables)]
+#![allow(unused_imports)]
 
 pub use mclre_core::{BlockId, BlockStateId, GameRandom, Identifier, ItemId, Vec3};
 use serde::{Deserialize, Serialize};

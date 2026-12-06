@@ -10,6 +10,11 @@
 //! - [`level`]: `level.dat` NBT structure.
 //! - [`save`]: world save orchestration (region cache + atomic level.dat writes).
 
+#![allow(missing_docs)]
+#![allow(clippy::too_many_lines)]
+#![allow(clippy::cast_possible_truncation)]
+#![allow(clippy::cast_possible_wrap)]
+
 pub mod anvil;
 pub mod chunk;
 pub mod chunk_nbt;
