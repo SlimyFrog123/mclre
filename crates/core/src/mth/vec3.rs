@@ -406,10 +406,11 @@ mod tests {
         let b = Vec3::new(4, 5, 6);
         assert_eq!(a.dot(b), 32);
         assert_eq!(a.cross(b), Vec3::new(-3, 6, -3));
-        assert_eq!(Vec3::new(3.0_f32, 4.0, 0.0).length(), 5.0_f32);
-        assert_eq!(
-            Vec3::new(0.0_f32, 0.0, 0.0).distance(Vec3::new(3.0, 4.0, 12.0)),
-            13.0_f32
+        // Use approximate comparison for floating point
+        assert!((Vec3::new(3.0_f32, 4.0, 0.0).length() - 5.0_f32).abs() < 1e-6);
+        assert!(
+            (Vec3::new(0.0_f32, 0.0, 0.0).distance(Vec3::new(3.0, 4.0, 12.0)) - 13.0_f32).abs()
+                < 1e-6
         );
     }
 

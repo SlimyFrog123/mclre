@@ -141,7 +141,7 @@ impl Mth {
         if max <= 0 {
             return 0;
         }
-        random.next_int_bound(max) as i32
+        random.next_int_bound(max)
     }
 
     /// Reference `Mth::nextInt` with bounds (`Mth.cpp:132-139`).

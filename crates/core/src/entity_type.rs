@@ -12,65 +12,115 @@ use std::fmt;
 #[repr(i32)]
 pub enum EntityType {
     // Living entities (mobs)
+    /// The player entity.
     Player = 0,
+    /// Chicken (passive mob).
     Chicken = 1,
+    /// Cow (passive mob).
     Cow = 2,
+    /// Pig (passive mob).
     Pig = 3,
+    /// Sheep (passive mob).
     Sheep = 4,
+    /// Wolf (neutral mob).
     Wolf = 5,
+    /// Villager (passive mob).
     Villager = 6,
+    /// Mooshroom (passive mob).
     Mooshroom = 7,
+    /// Squid (passive mob).
     Squid = 8,
+    /// Bat (passive mob).
     Bat = 9,
 
     // Monsters
+    /// Zombie (hostile mob).
     Zombie = 10,
+    /// Creeper (hostile mob).
     Creeper = 11,
+    /// Skeleton (hostile mob).
     Skeleton = 12,
+    /// Spider (hostile mob).
     Spider = 13,
+    /// Zombie Pigman (neutral mob).
     ZombiePigman = 14,
+    /// Slime (hostile mob).
     Slime = 15,
+    /// Enderman (neutral mob).
     Enderman = 16,
+    /// Silverfish (hostile mob).
     Silverfish = 17,
+    /// Cave Spider (hostile mob).
     CaveSpider = 18,
+    /// Ghast (hostile mob).
     Ghast = 19,
+    /// Magma Cube (hostile mob).
     MagmaCube = 20,
+    /// Blaze (hostile mob).
     Blaze = 21,
+    /// Wither Skeleton (hostile mob).
     WitherSkeleton = 22,
+    /// Witch (hostile mob).
     Witch = 23,
 
     // Boss
+    /// Ender Dragon (boss mob).
     EnderDragon = 24,
+    /// Wither (boss mob).
     Wither = 25,
 
     // Projectiles
+    /// Arrow projectile.
     Arrow = 50,
+    /// Snowball projectile.
     Snowball = 51,
+    /// Fireball projectile.
     Fireball = 52,
+    /// Ender Pearl projectile.
     EnderPearl = 53,
+    /// Egg projectile.
     Egg = 54,
+    /// Eye of Ender projectile.
     EyeOfEnder = 55,
+    /// Potion projectile.
     Potion = 56,
+    /// Experience Bottle projectile.
     ExperienceBottle = 57,
+    /// Firework Rocket projectile.
     FireworkRocket = 58,
 
     // Vehicles
+    /// Boat vehicle.
     Boat = 60,
+    /// Minecart vehicle.
     Minecart = 61,
+    /// Chest Minecart vehicle.
     ChestMinecart = 62,
+    /// Furnace Minecart vehicle.
     FurnaceMinecart = 63,
+    /// TNT Minecart vehicle.
     TNTMinecart = 64,
+    /// Hopper Minecart vehicle.
     HopperMinecart = 65,
 
     // Other
+    /// Item entity (dropped item).
     ItemEntity = 70,
+    /// Experience Orb entity.
     ExperienceOrb = 71,
+    /// Lightning Bolt entity.
     LightningBolt = 72,
+    /// Falling Block entity.
     FallingBlock = 73,
+    /// Armor Stand entity.
     ArmorStand = 74,
+    /// End Crystal entity.
     EndCrystal = 75,
+    /// Leash Knot entity.
     LeashKnot = 76,
+    /// Painting entity.
     Painting = 77,
+    /// Item Frame entity.
     ItemFrame = 78,
 }
 
@@ -128,11 +178,9 @@ impl EntityType {
             EntityType::Spider => 1.4,
             EntityType::Enderman => 0.6,
             EntityType::Ghast => 4.0,
-            EntityType::Slime => 0.6,
-            EntityType::MagmaCube => 0.6,
-            EntityType::Blaze => 0.6,
+            EntityType::Slime | EntityType::MagmaCube => 0.6,
+            EntityType::Blaze | EntityType::Witch => 0.6,
             EntityType::WitherSkeleton => 0.7,
-            EntityType::Witch => 0.6,
             _ => 0.6,
         }
     }
@@ -146,18 +194,15 @@ impl EntityType {
             EntityType::Pig => 0.9,
             EntityType::Sheep => 1.3,
             EntityType::Wolf => 0.85,
-            EntityType::Villager => 1.95,
-            EntityType::Zombie => 1.95,
+            EntityType::Villager | EntityType::Zombie | EntityType::Witch => 1.95,
             EntityType::Creeper => 1.7,
             EntityType::Skeleton => 1.99,
             EntityType::Spider => 0.9,
             EntityType::Enderman => 2.9,
             EntityType::Ghast => 4.0,
-            EntityType::Slime => 0.6,
-            EntityType::MagmaCube => 0.6,
+            EntityType::Slime | EntityType::MagmaCube => 0.6,
             EntityType::Blaze => 1.8,
             EntityType::WitherSkeleton => 2.4,
-            EntityType::Witch => 1.95,
             _ => 1.8,
         }
     }
@@ -168,21 +213,19 @@ impl EntityType {
             EntityType::Player => Self::PLAYER_EYE_HEIGHT,
             EntityType::Chicken => 0.42,
             EntityType::Cow => 1.05,
-            EntityType::Pig => 0.63,
+            EntityType::Pig | EntityType::Spider => 0.63,
             EntityType::Sheep => 0.91,
             EntityType::Wolf => 0.59,
-            EntityType::Villager => 1.62,
-            EntityType::Zombie => 1.62,
+            EntityType::Villager
+            | EntityType::Zombie
+            | EntityType::Skeleton
+            | EntityType::Witch => 1.62,
             EntityType::Creeper => 1.445,
-            EntityType::Skeleton => 1.62,
-            EntityType::Spider => 0.63,
             EntityType::Enderman => 2.55,
             EntityType::Ghast => 2.6,
-            EntityType::Slime => 0.42,
-            EntityType::MagmaCube => 0.42,
+            EntityType::Slime | EntityType::MagmaCube => 0.42,
             EntityType::Blaze => 1.26,
             EntityType::WitherSkeleton => 2.04,
-            EntityType::Witch => 1.62,
             _ => 1.62,
         }
     }
@@ -225,7 +268,28 @@ impl EntityType {
         )
     }
 
-    /// Get the identifier for this entity type (namespace:path format)
+    /// Compute the axis-aligned bounding box for this entity type at the given position.
+    /// The box is centered horizontally on the position, with the bottom at the position's Y.
+    /// This matches the LCE reference's entity bounding box construction.
+    pub fn bounding_box_at(self, position: crate::mth::Vec3<f64>) -> crate::mth::AABB<f64> {
+        let width = self.get_width() as f64;
+        let height = self.get_height() as f64;
+        let half_width = width / 2.0;
+        let min =
+            crate::mth::Vec3::new(position.x - half_width, position.y, position.z - half_width);
+        let max = crate::mth::Vec3::new(
+            position.x + half_width,
+            position.y + height,
+            position.z + half_width,
+        );
+        crate::mth::AABB::new(min, max)
+    }
+
+    /// Get the identifier for this entity type (namespace:path format).
+    ///
+    /// # Panics
+    /// This function will panic if the `Identifier::new` constructor fails,
+    /// which should never happen for the hardcoded valid entity type names.
     pub fn identifier(self) -> Identifier {
         let name = match self {
             EntityType::Player => "player",
@@ -292,6 +356,10 @@ impl fmt::Display for EntityType {
 impl EntityType {
     /// Parse an EntityType from a string identifier.
     /// Accepts both "minecraft:zombie" and "zombie" formats.
+    #[deprecated(
+        since = "0.1.0",
+        note = "Use `EntityType::from_str` via the `FromStr` trait instead"
+    )]
     pub fn from_str(s: &str) -> Option<Self> {
         // Strip "minecraft:" prefix if present
         let name = s.strip_prefix("minecraft:").unwrap_or(s);
@@ -349,5 +417,13 @@ impl EntityType {
             "item_frame" => EntityType::ItemFrame,
             _ => return None,
         })
+    }
+}
+
+impl std::str::FromStr for EntityType {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        EntityType::from_str(s).ok_or(())
     }
 }

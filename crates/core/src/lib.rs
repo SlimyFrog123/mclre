@@ -29,12 +29,19 @@ mod world_settings {
     /// Settings for world creation from the Create World screen.
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct WorldCreationSettings {
+        /// Name of the world.
         pub world_name: String,
+        /// World seed (0 for random).
         pub seed: i64,
-        pub game_mode: usize,  // 0=Survival, 1=Creative, 2=Adventure
-        pub world_type: usize, // 0=Default, 1=Superflat, 2=Large Biomes, etc.
+        /// Game mode: 0=Survival, 1=Creative, 2=Adventure.
+        pub game_mode: usize,
+        /// World type: 0=Default, 1=Superflat, 2=Large Biomes, etc.
+        pub world_type: usize,
+        /// Whether to generate structures (villages, temples, etc.).
         pub generate_structures: bool,
+        /// Whether to spawn a bonus chest near the player.
         pub bonus_chest: bool,
+        /// Whether cheats/commands are allowed.
         pub cheats_allowed: bool,
     }
 

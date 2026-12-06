@@ -88,6 +88,20 @@ impl<T: PartialOrd + Copy> AABB<T> {
         }
     }
 
+    /// Returns a box expanded by `dx`, `dy`, `dz` in all directions.
+    /// This matches the reference implementation's `grow` method:
+    /// min -= delta, max += delta for each axis.
+    #[must_use]
+    pub fn grow(self, dx: T, dy: T, dz: T) -> Self
+    where
+        T: Sub<Output = T> + std::ops::Add<Output = T>,
+    {
+        Self {
+            min: Vec3::new(self.min.x - dx, self.min.y - dy, self.min.z - dz),
+            max: Vec3::new(self.max.x + dx, self.max.y + dy, self.max.z + dz),
+        }
+    }
+
     /// Whether every component of `min` is `<=` the corresponding component of
     /// `max` (a valid, non-degenerate-or-empty box).
     #[must_use]

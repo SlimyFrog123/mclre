@@ -3,6 +3,8 @@ name = "mclre-parity"
 version = "0.1.0"
 edition = "2024"
 description = "MCLRE parity test runner"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/SlimyFrog123/mclre"
 
 [dependencies]
 mclre-core = { path = "../crates/core" }

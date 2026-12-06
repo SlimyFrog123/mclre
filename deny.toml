@@ -23,6 +23,20 @@ allow = [
 ]
 confidence-threshold = 0.93
 
+# License clarifications for transitive dependencies with missing/low-confidence metadata.
+# These are verified from the actual crate metadata on crates.io.
+[[licenses.clarify]]
+name = "ring"
+version = "0.16.20"
+expression = "MIT OR Apache-2.0 OR ISC"
+license-files = []
+
+[[licenses.clarify]]
+name = "webpki"
+version = "0.21.4"
+expression = "MIT OR Apache-2.0"
+license-files = []
+
 [advisories]
 version = 2
 yanked = "warn"

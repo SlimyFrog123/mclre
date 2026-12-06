@@ -706,6 +706,7 @@ fn tick_tile_entities(
     player_contexts: &[PlayerSpawnContext],
     chunk_storage: &ChunkStorage,
 ) {
+    use mclre_core::mth::AABB;
     use mclre_world::tile_entity::{
         AddEntityFn, EntitySpawnData, LevelEventFn, PlayerRef, TileEntityTickContext,
         get_tile_entity_registry,
@@ -730,6 +731,10 @@ fn tick_tile_entities(
 
     // Clone chunk storage for block/light lookups
     let chunk_storage = chunk_storage.clone();
+
+    // Split borrow: we need mutable access to rng, but only read access to entities
+    let rng = &mut entity_level.rng;
+    let live_entities = &entity_level.entities;
 
     for chunk_pos in chunk_positions {
         let registry = get_tile_entity_registry(tile_entity_storage, chunk_pos);
@@ -800,52 +805,55 @@ fn tick_tile_entities(
                 None
             };
 
-            // // Create a snapshot of entities for the nearby count closure
-            let entities_snapshot: Vec<_> = entity_level
-                .entities
-                .iter()
-                .map(|e| (e.entity.entity_type, e.entity.position, e.is_alive()))
-                .collect();
+            // Clone Arc references for the closure
+            let entities_to_spawn_ref = entities_to_spawn.clone();
+            let live_entities_ref = live_entities;
 
-            // Count nearby entities of a specific type within an AABB
-            // AABB is centered on the spawner position (spawner block + 0.5 offset for center)
-            // Horizontal: spawn_range * 2 in each direction (like reference: grow(spawnRange * 2))
-            // Vertical: 4 blocks in each direction (like reference: grow(4))
+            // Count nearby entities of a specific type within the spawner's AABB.
+            // Reference (BaseMobSpawner.cpp line 100):
+            // AABB::newTemp(getX(), getY(), getZ(), getX() + 1, getY() + 1, getZ() + 1)
+            //     ->grow(spawnRange * 2, 4, spawnRange * 2)
+            // This creates a 1x1x1 box at the block position, then expands by
+            // spawnRange*2 horizontally and 4 vertically in all directions.
+            // We check both live entities and entities queued for spawning this tick.
+            // Entity bounding boxes (not just positions) are tested for intersection.
             let count_nearby_entities = move |center: mclre_world::BlockPos,
                                               spawn_range: f64,
                                               entity_type: mclre_core::EntityType|
                   -> usize {
-                // The spawner position is the block position, so center is at block + 0.5
-                let cx = center.x() as f64 + 0.5;
-                let cy = center.y() as f64 + 0.5;
-                let cz = center.z() as f64 + 0.5;
+                // Build the spawner AABB matching the reference:
+                // Start with 1x1x1 box at block coordinates (x, y, z) to (x+1, y+1, z+1)
+                let x = center.x() as f64;
+                let y = center.y() as f64;
+                let z = center.z() as f64;
+                let spawner_aabb = AABB::new(
+                    mclre_core::mth::Vec3::new(x, y, z),
+                    mclre_core::mth::Vec3::new(x + 1.0, y + 1.0, z + 1.0),
+                )
+                .grow(spawn_range * 2.0, 4.0, spawn_range * 2.0);
 
-                // Horizontal: spawn_range * 2 in each direction (reference: grow(spawnRange * 2))
-                let half_x = spawn_range * 2.0;
-                let half_z = spawn_range * 2.0;
-                // Vertical: 4 blocks in each direction (reference: grow(4))
-                let half_y = 4.0;
+                let mut count = 0usize;
 
-                let min_x = cx - half_x;
-                let max_x = cx + half_x;
-                let min_y = cy - half_y;
-                let max_y = cy + half_y;
-                let min_z = cz - half_z;
-                let max_z = cz + half_z;
+                // Count live entities
+                for entity in live_entities_ref.iter() {
+                    if entity.entity.entity_type == entity_type && entity.is_alive() {
+                        if spawner_aabb.intersects(entity.entity.bounding_box) {
+                            count += 1;
+                        }
+                    }
+                }
 
-                entities_snapshot
-                    .iter()
-                    .filter(|(et, pos, alive)| {
-                        *et == entity_type
-                            && *alive
-                            && pos.x >= min_x
-                            && pos.x <= max_x
-                            && pos.y >= min_y
-                            && pos.y <= max_y
-                            && pos.z >= min_z
-                            && pos.z <= max_z
-                    })
-                    .count()
+                // Count queued entities (entities spawned earlier this tick by any spawner)
+                for spawn_data in entities_to_spawn_ref.lock().iter() {
+                    if spawn_data.entity_type == entity_type {
+                        let queued_aabb = entity_type.bounding_box_at(spawn_data.position);
+                        if spawner_aabb.intersects(queued_aabb) {
+                            count += 1;
+                        }
+                    }
+                }
+
+                count
             };
             let add_entity = Mutex::new({
                 let entities_to_spawn = entities_to_spawn.clone();
@@ -862,7 +870,7 @@ fn tick_tile_entities(
             });
 
             let tick_context = TileEntityTickContext {
-                rng: entity_level.rng(),
+                rng,
                 get_block: &get_block,
                 get_sky_light: &get_sky_light,
                 get_nearest_player: &get_nearest_player,
