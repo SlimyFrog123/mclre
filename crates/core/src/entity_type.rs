@@ -1,5 +1,5 @@
 //! Entity type identifiers for mobs and entities.
-//! 
+//!
 //! These are shared between worldgen (for biome spawn data) and sim (for entity logic).
 //! Using a minimal representation here to avoid depending on the full sim crate.
 
@@ -286,5 +286,68 @@ impl EntityType {
 impl fmt::Display for EntityType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.identifier())
+    }
+}
+
+impl EntityType {
+    /// Parse an EntityType from a string identifier.
+    /// Accepts both "minecraft:zombie" and "zombie" formats.
+    pub fn from_str(s: &str) -> Option<Self> {
+        // Strip "minecraft:" prefix if present
+        let name = s.strip_prefix("minecraft:").unwrap_or(s);
+
+        // Match against known entity types
+        Some(match name {
+            "player" => EntityType::Player,
+            "chicken" => EntityType::Chicken,
+            "cow" => EntityType::Cow,
+            "pig" => EntityType::Pig,
+            "sheep" => EntityType::Sheep,
+            "wolf" => EntityType::Wolf,
+            "villager" => EntityType::Villager,
+            "mooshroom" => EntityType::Mooshroom,
+            "squid" => EntityType::Squid,
+            "bat" => EntityType::Bat,
+            "zombie" => EntityType::Zombie,
+            "creeper" => EntityType::Creeper,
+            "skeleton" => EntityType::Skeleton,
+            "spider" => EntityType::Spider,
+            "zombie_pigman" | "zombified_piglin" => EntityType::ZombiePigman,
+            "slime" => EntityType::Slime,
+            "enderman" => EntityType::Enderman,
+            "silverfish" => EntityType::Silverfish,
+            "cave_spider" => EntityType::CaveSpider,
+            "ghast" => EntityType::Ghast,
+            "magma_cube" => EntityType::MagmaCube,
+            "blaze" => EntityType::Blaze,
+            "wither_skeleton" => EntityType::WitherSkeleton,
+            "witch" => EntityType::Witch,
+            "ender_dragon" => EntityType::EnderDragon,
+            "wither" => EntityType::Wither,
+            "arrow" => EntityType::Arrow,
+            "snowball" => EntityType::Snowball,
+            "fireball" => EntityType::Fireball,
+            "ender_pearl" => EntityType::EnderPearl,
+            "egg" => EntityType::Egg,
+            "potion" => EntityType::Potion,
+            "experience_bottle" => EntityType::ExperienceBottle,
+            "firework_rocket" => EntityType::FireworkRocket,
+            "boat" => EntityType::Boat,
+            "minecart" => EntityType::Minecart,
+            "chest_minecart" => EntityType::ChestMinecart,
+            "furnace_minecart" => EntityType::FurnaceMinecart,
+            "tnt_minecart" => EntityType::TNTMinecart,
+            "hopper_minecart" => EntityType::HopperMinecart,
+            "item" => EntityType::ItemEntity,
+            "experience_orb" => EntityType::ExperienceOrb,
+            "lightning_bolt" => EntityType::LightningBolt,
+            "falling_block" => EntityType::FallingBlock,
+            "armor_stand" => EntityType::ArmorStand,
+            "end_crystal" => EntityType::EndCrystal,
+            "leash_knot" => EntityType::LeashKnot,
+            "painting" => EntityType::Painting,
+            "item_frame" => EntityType::ItemFrame,
+            _ => return None,
+        })
     }
 }

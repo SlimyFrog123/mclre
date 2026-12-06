@@ -292,32 +292,48 @@ impl BaseScreen {
     pub fn animation_transform(&self) -> (f32, f32, f32, f32) {
         let progress = self.animation_progress();
         match self.transition_type {
-            ScreenTransitionType::Fade => {
-                (0.0, 0.0, 1.0, progress)
-            }
+            ScreenTransitionType::Fade => (0.0, 0.0, 1.0, progress),
             ScreenTransitionType::SlideLeft => {
-                let x = if self.is_entering { (1.0 - progress) * 100.0 } else { progress * 100.0 };
+                let x = if self.is_entering {
+                    (1.0 - progress) * 100.0
+                } else {
+                    progress * 100.0
+                };
                 (x, 0.0, 1.0, 1.0)
             }
             ScreenTransitionType::SlideRight => {
-                let x = if self.is_entering { (progress - 1.0) * 100.0 } else { -progress * 100.0 };
+                let x = if self.is_entering {
+                    (progress - 1.0) * 100.0
+                } else {
+                    -progress * 100.0
+                };
                 (x, 0.0, 1.0, 1.0)
             }
             ScreenTransitionType::SlideUp => {
-                let y = if self.is_entering { (1.0 - progress) * 100.0 } else { progress * 100.0 };
+                let y = if self.is_entering {
+                    (1.0 - progress) * 100.0
+                } else {
+                    progress * 100.0
+                };
                 (0.0, y, 1.0, 1.0)
             }
             ScreenTransitionType::SlideDown => {
-                let y = if self.is_entering { (progress - 1.0) * 100.0 } else { -progress * 100.0 };
+                let y = if self.is_entering {
+                    (progress - 1.0) * 100.0
+                } else {
+                    -progress * 100.0
+                };
                 (0.0, y, 1.0, 1.0)
             }
             ScreenTransitionType::Scale => {
-                let scale = if self.is_entering { 0.9 + progress * 0.1 } else { 1.0 - progress * 0.1 };
+                let scale = if self.is_entering {
+                    0.9 + progress * 0.1
+                } else {
+                    1.0 - progress * 0.1
+                };
                 (0.0, 0.0, scale, progress)
             }
-            ScreenTransitionType::None => {
-                (0.0, 0.0, 1.0, 1.0)
-            }
+            ScreenTransitionType::None => (0.0, 0.0, 1.0, 1.0),
         }
     }
 
@@ -955,7 +971,7 @@ impl PauseScreen {
                 .font_size(32.0)
                 .background_color([64, 64, 64, 255])
                 .text_color([255, 255, 255, 255]);
-            
+
             // Add on_click handler based on option text
             let transition = match option_text.as_str() {
                 "Resume Game" => ScreenTransition::PauseToResume,
@@ -969,7 +985,7 @@ impl PauseScreen {
                 // We need to access the screen's base to request transition
                 // This is a limitation - we'll handle it in handle_input instead
             });
-            
+
             button.set_rect(Rect::new(660.0, y, 480.0, 65.0));
             let button_id = self.base.add_widget(Box::new(button));
             self.base
@@ -1066,7 +1082,8 @@ impl Screen for PauseScreen {
             }
             mclre_input::Action::Pause => {
                 // Resume game
-                self.base.request_transition(ScreenTransition::PauseToResume);
+                self.base
+                    .request_transition(ScreenTransition::PauseToResume);
                 true
             }
             _ => false,
@@ -1690,7 +1707,8 @@ impl Screen for CreateWorldScreen {
                             match button.label.as_str() {
                                 "Create New World" => {
                                     // Request transition to gameplay with new world
-                                    self.base.request_transition(ScreenTransition::MainMenuToPlay);
+                                    self.base
+                                        .request_transition(ScreenTransition::MainMenuToPlay);
                                     return true;
                                 }
                                 "Cancel" => {
@@ -3344,7 +3362,9 @@ impl ScreenManager {
         // Start exit animation on current screen
         if let Some(current) = self.current_screen {
             if let Some(screen) = self.screens.get_mut(&current) {
-                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                screen
+                    .as_any_mut()
+                    .downcast_mut::<BaseScreen>()
                     .map(|b| b.start_exit_animation(ScreenTransitionType::Fade));
             }
             self.screen_stack.push(current);
@@ -3352,7 +3372,9 @@ impl ScreenManager {
         if let Some(screen) = self.screens.get_mut(&screen_type) {
             screen.on_enter(context);
             // Start enter animation on new screen
-            screen.as_any_mut().downcast_mut::<BaseScreen>()
+            screen
+                .as_any_mut()
+                .downcast_mut::<BaseScreen>()
                 .map(|b| b.start_enter_animation(ScreenTransitionType::Fade));
             self.current_screen = Some(screen_type);
             Ok(())
@@ -3366,7 +3388,9 @@ impl ScreenManager {
         if let Some(current) = self.current_screen {
             if let Some(screen) = self.screens.get_mut(&current) {
                 screen.on_exit(context);
-                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                screen
+                    .as_any_mut()
+                    .downcast_mut::<BaseScreen>()
                     .map(|b| b.start_exit_animation(ScreenTransitionType::Fade));
             }
         }
@@ -3374,7 +3398,9 @@ impl ScreenManager {
             if let Some(screen) = self.screens.get_mut(&previous) {
                 screen.on_enter(context);
                 // Start enter animation on previous screen
-                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                screen
+                    .as_any_mut()
+                    .downcast_mut::<BaseScreen>()
                     .map(|b| b.start_enter_animation(ScreenTransitionType::Fade));
             }
             self.current_screen = Some(previous);
@@ -3383,7 +3409,9 @@ impl ScreenManager {
             // No previous screen, just exit current with animation
             if let Some(current) = self.current_screen {
                 if let Some(screen) = self.screens.get_mut(&current) {
-                    screen.as_any_mut().downcast_mut::<BaseScreen>()
+                    screen
+                        .as_any_mut()
+                        .downcast_mut::<BaseScreen>()
                         .map(|b| b.start_exit_animation(ScreenTransitionType::Fade));
                 }
             }
@@ -3417,14 +3445,18 @@ impl ScreenManager {
             if let Some(screen) = self.screens.get_mut(&current) {
                 screen.update(context, dt);
                 // Update animation on the base screen
-                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                screen
+                    .as_any_mut()
+                    .downcast_mut::<BaseScreen>()
                     .map(|b| b.update_animation(dt));
             }
         }
         // Also update animations on stacked screens (for cross-fade effect)
         for screen_type in &self.screen_stack {
             if let Some(screen) = self.screens.get_mut(screen_type) {
-                screen.as_any_mut().downcast_mut::<BaseScreen>()
+                screen
+                    .as_any_mut()
+                    .downcast_mut::<BaseScreen>()
                     .map(|b| b.update_animation(dt));
             }
         }
@@ -3450,7 +3482,9 @@ impl ScreenManager {
         // Also render previous screen for cross-fade (if it has animation in progress)
         if let Some(&previous) = self.screen_stack.last() {
             if let Some(screen) = self.screens.get(&previous) {
-                if screen.transition_type() != ScreenTransitionType::None && screen.animation_progress() < 1.0 {
+                if screen.transition_type() != ScreenTransitionType::None
+                    && screen.animation_progress() < 1.0
+                {
                     screen.render(renderer);
                 }
             }

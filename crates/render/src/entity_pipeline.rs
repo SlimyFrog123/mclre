@@ -1,15 +1,18 @@
 //! Entity rendering pipeline.
 
+use wgpu::util::DeviceExt;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferUsages, Device,
-    PipelineLayout, PipelineLayoutDescriptor, RenderPass, RenderPipeline, RenderPipelineDescriptor,
-    ShaderModuleDescriptor, ShaderSource, ShaderStages, VertexBufferLayout,
-    PipelineCompilationOptions,
+    PipelineCompilationOptions, PipelineLayout, PipelineLayoutDescriptor, RenderPass,
+    RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages,
+    VertexBufferLayout,
 };
-use wgpu::util::DeviceExt;
 
-use crate::{entity_mesh::{EntityVertex, GpuEntity}, TextureAtlas};
+use crate::{
+    TextureAtlas,
+    entity_mesh::{EntityVertex, GpuEntity},
+};
 
 /// Pipeline for rendering entities (mobs, players, items, etc.).
 pub struct EntityPipeline {
@@ -42,10 +45,10 @@ pub struct EntityUniform {
     /// Time for animations.
     pub time: f32,
     /// Animation interpolation data
-    pub animation_state: u32,        // Current animation state
-    pub animation_progress: f32,     // Frame progress (0.0 to 1.0)
-    pub prev_animation_state: u32,   // Previous animation state (for transitions)
-    pub transition_progress: f32,    // Transition progress (0.0 to 1.0)
+    pub animation_state: u32, // Current animation state
+    pub animation_progress: f32,   // Frame progress (0.0 to 1.0)
+    pub prev_animation_state: u32, // Previous animation state (for transitions)
+    pub transition_progress: f32,  // Transition progress (0.0 to 1.0)
     /// Bone count
     pub bone_count: u32,
     /// Padding
@@ -63,10 +66,7 @@ pub struct BoneUniform {
 impl Default for BoneUniform {
     fn default() -> Self {
         let identity = [
-            1.0, 0.0, 0.0, 0.0,
-            0.0, 1.0, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ];
         Self {
             bones: [identity; 64],
@@ -108,69 +108,71 @@ impl EntityPipeline {
         });
 
         // Create bind group layout for group 0 (entity uniforms - view_proj, model, color, time)
-        let uniform_bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("entity uniform bind group layout"),
-            entries: &[
-                // Uniform buffer (view-proj, model, color, time) - binding 0
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-                    ty: BindingType::Buffer {
-                        ty: BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+        let uniform_bind_group_layout =
+            device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("entity uniform bind group layout"),
+                entries: &[
+                    // Uniform buffer (view-proj, model, color, time) - binding 0
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-                // Bone uniform buffer - binding 1
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: ShaderStages::VERTEX,
-                    ty: BindingType::Buffer {
-                        ty: BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                    // Bone uniform buffer - binding 1
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::VERTEX,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-            ],
-        });
+                ],
+            });
 
         // Create bind group layout for group 1 (texture, sampler, atlas UVs)
-        let resource_bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("entity resource bind group layout"),
-            entries: &[
-                // Texture atlas (2D texture, not 2D array)
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Texture {
-                        multisampled: false,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        let resource_bind_group_layout =
+            device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("entity resource bind group layout"),
+                entries: &[
+                    // Texture atlas (2D texture, not 2D array)
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Texture {
+                            multisampled: false,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-                // Sampler
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                // Atlas UVs uniform
-                BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Buffer {
-                        ty: BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                    // Sampler
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
                     },
-                    count: None,
-                },
-            ],
-        });
+                    // Atlas UVs uniform
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
 
         // Create pipeline layout with two bind group layouts (group 0 and group 1)
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -401,28 +403,25 @@ impl EntityPipeline {
     }
 
     /// Updates the uniform buffer with the current view-projection matrix.
-    pub fn update_uniform(
-        &mut self,
-        queue: &wgpu::Queue,
-        view_proj: [f32; 16],
-        time: f32,
-    ) {
+    pub fn update_uniform(&mut self, queue: &wgpu::Queue, view_proj: [f32; 16], time: f32) {
         self.uniform_data.view_proj = view_proj;
         self.uniform_data.time = time;
-        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&self.uniform_data));
+        queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::bytes_of(&self.uniform_data),
+        );
     }
 
     /// Updates the resource bind group with the actual texture atlas.
-    pub fn update_resource_bind_group(
-        &mut self,
-        device: &Device,
-        texture_atlas: &TextureAtlas,
-    ) {
+    pub fn update_resource_bind_group(&mut self, device: &Device, texture_atlas: &TextureAtlas) {
         // Create new bind group with actual texture atlas
-        let texture_view = texture_atlas.texture().create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2),
-            ..Default::default()
-        });
+        let texture_view = texture_atlas
+            .texture()
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                ..Default::default()
+            });
         // Create a new sampler (TextureAtlas doesn't expose its sampler)
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -491,7 +490,11 @@ impl EntityPipeline {
         }
 
         // Write updated uniforms
-        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&self.uniform_data));
+        queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::bytes_of(&self.uniform_data),
+        );
         queue.write_buffer(&self.bone_buffer, 0, bytemuck::bytes_of(&self.bone_data));
 
         // Set pipeline and bind groups
@@ -514,7 +517,7 @@ impl EntityPipeline {
 
 /// Creates a model matrix for an entity.
 fn create_model_matrix(position: mclre_core::Vec3<f64>, yaw: f32, pitch: f32) -> [f32; 16] {
-    use cgmath::{Matrix4, Vector3, Rad};
+    use cgmath::{Matrix4, Rad, Vector3};
 
     let translation = Matrix4::from_translation(Vector3::new(
         position.x as f32,

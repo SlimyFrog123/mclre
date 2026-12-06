@@ -79,6 +79,7 @@ winit = { version = "0.30", features = [] }
 glyphon = { version = "0.7", features = [] }
 kira = { version = "0.12", features = [] }
 fastrand = "2"
+fastnbt = "2"
 gilrs = "0.10"
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 upnp = { package = "upnp-client", version = "0.1" }

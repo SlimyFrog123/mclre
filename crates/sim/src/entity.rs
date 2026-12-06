@@ -1,9 +1,10 @@
 //! Entity and mob system matching LCE reference.
 
+use crate::GameMode;
 use mclre_core::mth::{AABB, Vec3};
 use mclre_core::{BlockStateId, EntityType, GameRandom};
 use mclre_world::{BlockPos, ChunkPos};
-use parking_lot::Mutex;
+use mclre_worldgen::biome::BiomeSpawnEntry;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -400,8 +401,15 @@ pub struct PlayerSnapshot {
 pub enum EntityCommand {
     SpawnEntity(Box<MobEntity>),
     RemoveEntity(i32),
-    UpdatePosition { id: i32, position: Vec3<f64> },
-    DamageEntity { id: i32, source: DamageSource, amount: f32 },
+    UpdatePosition {
+        id: i32,
+        position: Vec3<f64>,
+    },
+    DamageEntity {
+        id: i32,
+        source: DamageSource,
+        amount: f32,
+    },
 }
 
 /// Context passed to entities during ticking for world access
@@ -472,11 +480,9 @@ impl<'a> EntityTickContext<'a> {
             if let Some(chunk) = chunks.get(&chunk_pos) {
                 let section_y = pos.pos.y.div_euclid(16) as usize;
                 if let Some(section) = chunk.section(section_y) {
-                    let local = mclre_world::LocalPos::new(
-                        pos.local_x(),
-                        pos.local_y(),
-                        pos.local_z(),
-                    ).ok()?;
+                    let local =
+                        mclre_world::LocalPos::new(pos.local_x(), pos.local_y(), pos.local_z())
+                            .ok()?;
                     return Some(section.get(local));
                 }
             }
@@ -489,11 +495,13 @@ impl<'a> EntityTickContext<'a> {
     }
 
     pub fn damage_entity(&mut self, id: i32, source: DamageSource, amount: f32) {
-        self.deferred_commands.push(EntityCommand::DamageEntity { id, source, amount });
+        self.deferred_commands
+            .push(EntityCommand::DamageEntity { id, source, amount });
     }
 
     pub fn spawn_entity(&mut self, entity: MobEntity) {
-        self.deferred_commands.push(EntityCommand::SpawnEntity(Box::new(entity)));
+        self.deferred_commands
+            .push(EntityCommand::SpawnEntity(Box::new(entity)));
     }
 
     pub fn remove_entity(&mut self, id: i32) {
@@ -501,7 +509,8 @@ impl<'a> EntityTickContext<'a> {
     }
 
     pub fn update_position(&mut self, id: i32, position: Vec3<f64>) {
-        self.deferred_commands.push(EntityCommand::UpdatePosition { id, position });
+        self.deferred_commands
+            .push(EntityCommand::UpdatePosition { id, position });
     }
 
     pub fn take_deferred_commands(&mut self) -> Vec<EntityCommand> {
@@ -648,7 +657,8 @@ impl GoalSelector {
         context: &EntityTickContext,
     ) -> bool {
         for other in &self.goals {
-            if std::ptr::eq(ig.goal.as_ref(), other.goal.as_ref()) && ig.priority == other.priority {
+            if std::ptr::eq(ig.goal.as_ref(), other.goal.as_ref()) && ig.priority == other.priority
+            {
                 continue;
             }
             if ig.priority >= other.priority {
@@ -1042,7 +1052,11 @@ impl Goal for MeleeAttackGoal {
                     entity.attack_time = 10; // cooldown
                     entity.swing_time = 8;
                     // Deal damage - need mutable access
-                    context.damage_entity(target_id, DamageSource::EntityAttack(entity.entity.id), 2.0);
+                    context.damage_entity(
+                        target_id,
+                        DamageSource::EntityAttack(entity.entity.id),
+                        2.0,
+                    );
                 }
             }
         }
@@ -1293,7 +1307,9 @@ impl NearestAttackableTargetGoal {
 impl Goal for NearestAttackableTargetGoal {
     fn can_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
         // Find nearest player within range using context
-        context.nearest_player(entity.entity.position, self.target_distance).is_some()
+        context
+            .nearest_player(entity.entity.position, self.target_distance)
+            .is_some()
     }
 
     fn can_continue_to_use(&self, entity: &MobEntity, context: &mut EntityTickContext) -> bool {
@@ -1604,7 +1620,9 @@ impl PathFinder {
         let size_z = (entity.entity.width + 1.0).floor() as i32;
 
         // Find path
-        self.find_path(context, entity, &from, &to, size_x, size_y, size_z, max_dist)
+        self.find_path(
+            context, entity, &from, &to, size_x, size_y, size_z, max_dist,
+        )
     }
 
     fn get_or_create_node(&mut self, x: i32, y: i32, z: i32) -> PathNode {
@@ -2343,7 +2361,9 @@ impl MobEntity {
             self.animation_state = EntityAnimationState::Fly;
         } else if self.entity.velocity.x != 0.0 || self.entity.velocity.z != 0.0 {
             // Check if sprinting (speed boost)
-            let horizontal_speed = (self.entity.velocity.x * self.entity.velocity.x + self.entity.velocity.z * self.entity.velocity.z).sqrt();
+            let horizontal_speed = (self.entity.velocity.x * self.entity.velocity.x
+                + self.entity.velocity.z * self.entity.velocity.z)
+                .sqrt();
             if horizontal_speed > 0.2 {
                 self.animation_state = EntityAnimationState::Sprint;
             } else {
@@ -2476,10 +2496,14 @@ impl AnimalEntity {
         // Add animal-specific goals
         mob.goal_selector.add_goal(0, Box::new(PanicGoal::new(2.0)));
         mob.goal_selector.add_goal(1, Box::new(BreedGoal::new(1.0)));
-        mob.goal_selector.add_goal(2, Box::new(FollowParentGoal::new(1.1)));
-        mob.goal_selector.add_goal(3, Box::new(WaterAvoidingRandomStrollGoal::new(1.0, 0.01)));
-        mob.goal_selector.add_goal(4, Box::new(LookAtPlayerGoal::new(8.0)));
-        mob.goal_selector.add_goal(5, Box::new(RandomLookAroundGoal::new()));
+        mob.goal_selector
+            .add_goal(2, Box::new(FollowParentGoal::new(1.1)));
+        mob.goal_selector
+            .add_goal(3, Box::new(WaterAvoidingRandomStrollGoal::new(1.0, 0.01)));
+        mob.goal_selector
+            .add_goal(4, Box::new(LookAtPlayerGoal::new(8.0)));
+        mob.goal_selector
+            .add_goal(5, Box::new(RandomLookAroundGoal::new()));
         mob.goal_selector.add_goal(6, Box::new(FloatGoal::new()));
 
         Self {
@@ -2502,14 +2526,20 @@ impl MonsterEntity {
         let mut mob = MobEntity::new(entity_type, id, position);
         // Add monster-specific goals
         mob.goal_selector.add_goal(0, Box::new(FloatGoal::new()));
-        mob.goal_selector.add_goal(1, Box::new(MeleeAttackGoal::new(1.0)));
-        mob.goal_selector.add_goal(2, Box::new(WaterAvoidingRandomStrollGoal::new(0.8, 0.01)));
-        mob.goal_selector.add_goal(3, Box::new(LookAtPlayerGoal::new(16.0)));
-        mob.goal_selector.add_goal(4, Box::new(RandomLookAroundGoal::new()));
+        mob.goal_selector
+            .add_goal(1, Box::new(MeleeAttackGoal::new(1.0)));
+        mob.goal_selector
+            .add_goal(2, Box::new(WaterAvoidingRandomStrollGoal::new(0.8, 0.01)));
+        mob.goal_selector
+            .add_goal(3, Box::new(LookAtPlayerGoal::new(16.0)));
+        mob.goal_selector
+            .add_goal(4, Box::new(RandomLookAroundGoal::new()));
 
         // Target selectors for hostile behavior
-        mob.target_selector.add_goal(0, Box::new(HurtByTargetGoal::new()));
-        mob.target_selector.add_goal(1, Box::new(NearestAttackableTargetGoal::new(16.0)));
+        mob.target_selector
+            .add_goal(0, Box::new(HurtByTargetGoal::new()));
+        mob.target_selector
+            .add_goal(1, Box::new(NearestAttackableTargetGoal::new(16.0)));
 
         Self { mob, hostile: true }
     }
@@ -2814,6 +2844,39 @@ impl MobSpawner {
 }
 
 // ============================================================================
+// Spawn context for natural mob spawning
+// ============================================================================
+
+/// Player spawn context derived from authoritative SimPlayer components.
+/// Used by the natural spawning system to determine eligible spawn locations.
+#[derive(Debug, Clone)]
+pub struct PlayerSpawnContext {
+    pub id: i32,
+    pub position: Vec3<f64>,
+    pub chunk_x: i32,
+    pub chunk_z: i32,
+    pub game_mode: GameMode,
+    pub is_alive: bool,
+}
+
+/// Spawn configuration for a category.
+#[derive(Debug, Clone, Copy)]
+pub struct SpawnCategoryConfig {
+    pub category: MobCategory,
+    pub cap: i32,
+    pub min_spawn_dist: f64, // Minimum distance from players (24 blocks in LCE)
+    pub max_spawn_dist: f64, // Maximum distance from players for chunk eligibility (128 blocks)
+}
+
+/// Chunk spawn ticket - represents a chunk eligible for spawning this tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChunkSpawnTicket {
+    pub chunk_x: i32,
+    pub chunk_z: i32,
+    pub is_edge: bool, // Edge chunks (at max radius) are not used for spawning
+}
+
+// ============================================================================
 // SimLevel extension for entity support
 // ============================================================================
 
@@ -2825,6 +2888,9 @@ pub struct SimLevel {
     pub rng: mclre_core::GameRandom,
     // Chunk storage for block lookups during entity ticking
     pub(crate) chunk_storage: Option<ChunkStorage>,
+    // Spawn scheduler state
+    spawn_tick_counter: u64,
+    pending_spawn_chunks: Vec<ChunkSpawnTicket>,
 }
 
 impl SimLevel {
@@ -2835,6 +2901,8 @@ impl SimLevel {
             mob_spawner: MobSpawner::new(seed),
             rng: mclre_core::GameRandom::with_seed(seed),
             chunk_storage: None,
+            spawn_tick_counter: 0,
+            pending_spawn_chunks: Vec::new(),
         }
     }
 
@@ -2894,13 +2962,21 @@ impl SimLevel {
     }
 
     /// Tick all entities with access to the simulation world for block lookups.
-    pub fn tick_entities(&mut self, biome_source: mclre_worldgen::biome::BiomeSource) {
+    pub fn tick_entities(
+        &mut self,
+        biome_source: mclre_worldgen::biome::BiomeSource,
+        player_contexts: &[PlayerSpawnContext],
+    ) {
         // Delegate to static method to avoid borrow issues
-        Self::tick_entities_static(self, biome_source);
+        Self::tick_entities_static(self, biome_source, player_contexts);
     }
 
     /// Static version to avoid borrow conflicts when called from SimWorld.
-    pub fn tick_entities_static(this: &mut Self, biome_source: mclre_worldgen::biome::BiomeSource) {
+    pub fn tick_entities_static(
+        this: &mut Self,
+        biome_source: mclre_worldgen::biome::BiomeSource,
+        player_contexts: &[PlayerSpawnContext],
+    ) {
         // Create entity snapshots for AI queries
         let entity_snapshots: Vec<EntitySnapshot> = this
             .entities
@@ -2965,321 +3041,472 @@ impl SimLevel {
         // Remove dead entities
         this.entities.retain(|e| e.is_alive());
 
-        // Spawn mobs
-        this.tick_spawning();
+        // Spawn mobs with player contexts
+        this.tick_spawning(player_contexts);
     }
 
-    pub fn tick_spawning(&mut self) {
-        // Get player positions from entities
-        let player_positions: Vec<Vec3<f64>> = self.entities
+    /// Main entry point for natural mob spawning.
+    /// Called once per tick with authoritative player contexts from SimWorld.
+    pub fn tick_spawning(&mut self, player_contexts: &[PlayerSpawnContext]) {
+        self.spawn_tick_counter += 1;
+
+        // Filter eligible players: alive, not in creative/spectator, connected
+        let eligible_players: Vec<&PlayerSpawnContext> = player_contexts
             .iter()
-            .filter(|e| e.entity.entity_type == EntityType::Player && e.is_alive())
-            .map(|e| e.entity.position)
+            .filter(|p| {
+                p.is_alive
+                    && p.game_mode != crate::GameMode::Creative
+                    && p.game_mode != crate::GameMode::Spectator
+            })
             .collect();
 
-        if player_positions.is_empty() {
+        if eligible_players.is_empty() {
+            self.pending_spawn_chunks.clear();
             return;
         }
 
-        // Count current mobs by category
-        let mut mob_counts = HashMap::new();
-        for entity in &self.entities {
-            if entity.is_alive() {
-                let category = match entity.entity.entity_type {
-                    EntityType::Zombie | EntityType::Creeper | EntityType::Skeleton |
-                    EntityType::Spider | EntityType::Enderman | EntityType::Slime |
-                    EntityType::Witch | EntityType::Silverfish | EntityType::CaveSpider |
-                    EntityType::Ghast | EntityType::MagmaCube | EntityType::Blaze |
-                    EntityType::ZombiePigman | EntityType::WitherSkeleton => MobCategory::Monster,
-                    EntityType::Cow | EntityType::Pig | EntityType::Sheep |
-                    EntityType::Chicken | EntityType::Wolf | EntityType::Mooshroom |
-                    EntityType::Villager => MobCategory::Creature,
-                    EntityType::Bat => MobCategory::Ambient,
-                    EntityType::Squid => MobCategory::WaterCreature,
-                    _ => MobCategory::Misc,
-                };
-                *mob_counts.entry(category).or_insert(0) += 1;
+        // Build chunk polling list (interleaved by player, center-out, like LCE reference)
+        self.build_spawn_chunk_list(&eligible_players);
+
+        // Count current mobs by category (global caps, not per-player)
+        let mob_counts = self.count_mobs_by_category();
+
+        // Spawn category configs matching LCE reference caps
+        const CONFIGS: &[SpawnCategoryConfig] = &[
+            SpawnCategoryConfig {
+                category: MobCategory::Monster,
+                cap: 70,
+                min_spawn_dist: 24.0,
+                max_spawn_dist: 128.0,
+            },
+            SpawnCategoryConfig {
+                category: MobCategory::Creature,
+                cap: 10,
+                min_spawn_dist: 24.0,
+                max_spawn_dist: 128.0,
+            },
+            SpawnCategoryConfig {
+                category: MobCategory::Ambient,
+                cap: 15,
+                min_spawn_dist: 24.0,
+                max_spawn_dist: 128.0,
+            },
+            SpawnCategoryConfig {
+                category: MobCategory::WaterCreature,
+                cap: 5,
+                min_spawn_dist: 24.0,
+                max_spawn_dist: 128.0,
+            },
+            SpawnCategoryConfig {
+                category: MobCategory::WaterAmbient,
+                cap: 5,
+                min_spawn_dist: 24.0,
+                max_spawn_dist: 128.0,
+            },
+        ];
+
+        // Process each eligible chunk for each category
+        for config in CONFIGS {
+            let current_count = *mob_counts.get(&config.category).unwrap_or(&0);
+            if current_count >= config.cap {
+                continue;
             }
+
+            self.spawn_category_in_chunks(*config, current_count, &eligible_players);
+        }
+    }
+
+    /// Build the list of chunks to poll for spawning this tick.
+    /// Matches LCE reference: interleaved by player, center-out, edge chunks marked.
+    fn build_spawn_chunk_list(&mut self, players: &[&PlayerSpawnContext]) {
+        self.pending_spawn_chunks.clear();
+
+        let player_count = players.len();
+        if player_count == 0 {
+            return;
         }
 
-        // Mob caps per category (matching LCE reference)
-        let monster_cap = 70;
-        let creature_cap = 10;
-        let ambient_cap = 15;
-        let water_creature_cap = 5;
-        let water_ambient_cap = 5;
+        // Collect player chunk coordinates
+        let player_chunks: Vec<(i32, i32)> =
+            players.iter().map(|p| (p.chunk_x, p.chunk_z)).collect();
 
-        let current_monsters = mob_counts.get(&MobCategory::Monster).copied().unwrap_or(0);
-        let current_creatures = mob_counts.get(&MobCategory::Creature).copied().unwrap_or(0);
-        let current_ambient = mob_counts.get(&MobCategory::Ambient).copied().unwrap_or(0);
-        let current_water_creatures = mob_counts.get(&MobCategory::WaterCreature).copied().unwrap_or(0);
-        let current_water_ambient = mob_counts.get(&MobCategory::WaterAmbient).copied().unwrap_or(0);
+        // Add center chunks for each player (r=0)
+        for (cx, cz) in &player_chunks {
+            self.pending_spawn_chunks.push(ChunkSpawnTicket {
+                chunk_x: *cx,
+                chunk_z: *cz,
+                is_edge: false,
+            });
+        }
 
-        // Spawn around each player
-        for player_pos in &player_positions {
-            // Get chunk coordinates around player
-            let player_chunk_x = (player_pos.x / 16.0).floor() as i32;
-            let player_chunk_z = (player_pos.z / 16.0).floor() as i32;
-
-            // Check chunks in a 8 chunk radius (128 blocks) around player
-            for cx in (player_chunk_x - 8)..=(player_chunk_x + 8) {
-                for cz in (player_chunk_z - 8)..=(player_chunk_z + 8) {
-                    // Skip edge chunks to prevent spawning outside active area
-                    let dx = cx - player_chunk_x;
-                    let dz = cz - player_chunk_z;
-                    if dx * dx + dz * dz > 8 * 8 {
-                        continue;
+        // Add rings r=1..8 (LCE uses radius 8 chunks = 128 blocks)
+        for r in 1..=8 {
+            let is_edge = r == 8;
+            for (cx, cz) in &player_chunks {
+                // Four edges of the square ring
+                for l in 0..(r * 2) {
+                    let tickets = [
+                        ChunkSpawnTicket {
+                            chunk_x: cx - r + l,
+                            chunk_z: cz - r,
+                            is_edge,
+                        },
+                        ChunkSpawnTicket {
+                            chunk_x: cx + r,
+                            chunk_z: cz - r + l,
+                            is_edge,
+                        },
+                        ChunkSpawnTicket {
+                            chunk_x: cx + r - l,
+                            chunk_z: cz + r,
+                            is_edge,
+                        },
+                        ChunkSpawnTicket {
+                            chunk_x: cx - r,
+                            chunk_z: cz + r - l,
+                            is_edge,
+                        },
+                    ];
+                    for ticket in tickets {
+                        // Deduplicate: if not edge, always insert (overwrites edge flag to false)
+                        // If edge, only insert if not already present
+                        if let Some(existing_idx) = self.pending_spawn_chunks.iter().position(|t| {
+                            t.chunk_x == ticket.chunk_x && t.chunk_z == ticket.chunk_z
+                        }) {
+                            if !is_edge {
+                                self.pending_spawn_chunks[existing_idx].is_edge = false;
+                            }
+                        } else {
+                            self.pending_spawn_chunks.push(ticket);
+                        }
                     }
-
-                    // Try to spawn in this chunk
-                    self.try_spawn_in_chunk(cx, cz);
                 }
             }
         }
     }
 
-    fn try_spawn_in_chunk(&mut self, chunk_x: i32, chunk_z: i32) {
-        let rng = self.rng();
-        // Get biome at chunk center (y=64 as starting point)
-        let biome_x = chunk_x * 16 + 8;
-        let biome_z = chunk_z * 16 + 8;
-        let biome_id = self.get_biome(biome_x, biome_z);
-
-        // Get biome spawn data
-        let biome = mclre_worldgen::biome::get_biome(biome_id);
-        let biome = match biome {
-            Some(b) => b,
-            None => return,
-        };
-
-        // Check each spawn category
-        self.spawn_category_in_chunk(biome, MobCategory::Monster, 70, 24, 128);
-        self.spawn_category_in_chunk(biome, MobCategory::Creature, 10, 24, 128);
-        self.spawn_category_in_chunk(biome, MobCategory::Ambient, 15, 24, 128);
-        self.spawn_category_in_chunk(biome, MobCategory::WaterCreature, 5, 24, 128);
-        self.spawn_water_ambient_in_chunk(biome, 5, 24, 128);
+    /// Count alive mobs by category across all loaded entities.
+    fn count_mobs_by_category(&self) -> HashMap<MobCategory, i32> {
+        let mut counts = HashMap::new();
+        for entity in &self.entities {
+            if entity.is_alive() {
+                let category = self.get_category(entity.entity.entity_type);
+                *counts.entry(category).or_insert(0) += 1;
+            }
+        }
+        counts
     }
 
-    fn spawn_category_in_chunk(
+    /// Attempt to spawn a category in all pending chunks.
+    fn spawn_category_in_chunks(
         &mut self,
-        biome: &mclre_worldgen::biome::Biome,
-        category: MobCategory,
-        cap: i32,
-        _min_dist: i32,
-        _max_dist: i32,
+        config: SpawnCategoryConfig,
+        mut current_count: i32,
+        players: &[&PlayerSpawnContext],
     ) {
-        let spawn_list = match category {
-            MobCategory::Monster => &biome.spawn_monsters,
-            MobCategory::Creature => &biome.spawn_creatures,
-            MobCategory::Ambient => &biome.spawn_ambient,
-            MobCategory::WaterCreature => &biome.spawn_water_creatures,
-            MobCategory::WaterAmbient => &biome.spawn_water_ambient,
-            _ => return,
-        };
+        // Iterate over a copy of pending chunks to avoid borrow issues
+        let chunks_to_try: Vec<ChunkSpawnTicket> = self.pending_spawn_chunks.clone();
 
-        if spawn_list.is_empty() {
-            return;
-        }
-
-        // Count current mobs of this category
-        let current_count = self.entities.iter()
-            .filter(|e| e.is_alive() && self.get_category(e.entity.entity_type) == category)
-            .count() as i32;
-
-        if current_count >= cap {
-            return;
-        }
-
-        // Try to spawn - get random values first
-        let total_weight: i32 = spawn_list.iter().map(|e| e.weight).sum();
-        if total_weight == 0 {
-            return;
-        }
-
-        let roll = {
-            let rng = self.rng();
-            rng.next_int_bound(total_weight) + 1
-        };
-
-        let mut accumulated = 0;
-        let mut selected_entry = None;
-
-        for entry in spawn_list {
-            accumulated += entry.weight;
-            if roll <= accumulated {
-                selected_entry = Some(entry);
+        for ticket in chunks_to_try {
+            if current_count >= config.cap {
                 break;
             }
-        }
 
-        let entry = match selected_entry {
-            Some(e) => e,
-            None => return,
-        };
-
-        let count = {
-            let rng = self.rng();
-            rng.next_int_bound(entry.max_count - entry.min_count + 1) + entry.min_count
-        };
-        let count = count.min(cap - current_count);
-
-        for _ in 0..count {
-            if let Some(pos) = self.find_spawn_position() {
-                self.spawn_entity_at(entry.entity_type, pos);
+            // Skip edge chunks (LCE reference: don't spawn in edge chunks)
+            if ticket.is_edge {
+                continue;
             }
-        }
-    }
 
-    fn spawn_water_ambient_in_chunk(
-        &mut self,
-        biome: &mclre_worldgen::biome::Biome,
-        cap: i32,
-        _min_dist: i32,
-        _max_dist: i32,
-    ) {
-        // Get random values first, then release rng borrow
-        let (roll, count_rand) = {
-            let rng = self.rng();
-            let spawn_list = &biome.spawn_water_ambient;
+            // Verify chunk is loaded
+            if !self.is_chunk_loaded(ticket.chunk_x, ticket.chunk_z) {
+                continue;
+            }
+
+            // Check if any player is within max spawn distance of this chunk
+            let chunk_center_x = (ticket.chunk_x * 16 + 8) as f64;
+            let chunk_center_z = (ticket.chunk_z * 16 + 8) as f64;
+            let in_range = players.iter().any(|p| {
+                let dx = p.position.x - chunk_center_x;
+                let dz = p.position.z - chunk_center_z;
+                (dx * dx + dz * dz).sqrt() <= config.max_spawn_dist
+            });
+            if !in_range {
+                continue;
+            }
+
+            // Get biome for this chunk
+            let biome_id = self.get_biome(ticket.chunk_x * 16 + 8, ticket.chunk_z * 16 + 8);
+            let biome = match mclre_worldgen::biome::get_biome(biome_id) {
+                Some(b) => b,
+                None => continue,
+            };
+
+            // Get spawn list for this category
+            let spawn_list = match config.category {
+                MobCategory::Monster => &biome.spawn_monsters,
+                MobCategory::Creature => &biome.spawn_creatures,
+                MobCategory::Ambient => &biome.spawn_ambient,
+                MobCategory::WaterCreature => &biome.spawn_water_creatures,
+                MobCategory::WaterAmbient => &biome.spawn_water_ambient,
+                _ => continue,
+            };
+
             if spawn_list.is_empty() {
-                return;
+                continue;
             }
-            let total_weight: i32 = spawn_list.iter().map(|e| e.weight).sum();
-            if total_weight == 0 {
-                return;
-            }
-            let roll = rng.next_int_bound(total_weight) + 1;
-            let count_rand = rng.next_int_bound(100); // placeholder, will get actual count later
-            (roll, count_rand)
-        };
 
-        // Now access entities without rng borrow
-        let spawn_list = &biome.spawn_water_ambient;
-        if spawn_list.is_empty() {
-            return;
-        }
+            // Try to spawn in this chunk (up to 3 attempts per chunk per category per LCE)
+            for _attempt in 0..3 {
+                if current_count >= config.cap {
+                    break;
+                }
 
-        let current_count = self.entities.iter()
-            .filter(|e| e.is_alive() && self.get_category(e.entity.entity_type) == MobCategory::WaterAmbient)
-            .count() as i32;
-
-        if current_count >= cap {
-            return;
-        }
-
-        let total_weight: i32 = spawn_list.iter().map(|e| e.weight).sum();
-        if total_weight == 0 {
-            return;
-        }
-
-        // Find selected entry using roll
-        let mut accumulated = 0;
-        let mut selected_entry = None;
-        for entry in spawn_list {
-            accumulated += entry.weight;
-            if accumulated >= roll {
-                selected_entry = Some(entry);
-                break;
-            }
-        }
-
-        let entry = match selected_entry {
-            Some(e) => e,
-            None => return,
-        };
-
-        // Get count using rng
-        let count = {
-            let rng = self.rng();
-            rng.next_int_bound(entry.max_count - entry.min_count + 1) + entry.min_count
-        };
-        let count = count.min(cap - current_count);
-
-        for _ in 0..count {
-            if let Some(pos) = self.find_water_spawn_position() {
-                self.spawn_entity_at(entry.entity_type, pos);
+                if let Some(pos) = self.try_find_spawn_position_in_chunk(
+                    ticket.chunk_x,
+                    ticket.chunk_z,
+                    config,
+                    spawn_list,
+                    players,
+                ) {
+                    // Weighted random selection from spawn list
+                    let total_weight: i32 = spawn_list.iter().map(|e| e.weight).sum();
+                    if total_weight == 0 {
+                        continue;
+                    }
+                    let roll = self.rng().next_int_bound(total_weight) + 1;
+                    let mut accumulated = 0;
+                    for entry in spawn_list {
+                        accumulated += entry.weight;
+                        if roll <= accumulated {
+                            let count = (self
+                                .rng()
+                                .next_int_bound(entry.max_count - entry.min_count + 1)
+                                + entry.min_count)
+                                .min(config.cap - current_count);
+                            for _ in 0..count {
+                                if current_count >= config.cap {
+                                    break;
+                                }
+                                self.spawn_entity_at(entry.entity_type, pos);
+                                current_count += 1;
+                            }
+                            break;
+                        }
+                    }
+                }
             }
         }
     }
 
-    fn find_spawn_position(&mut self) -> Option<Vec3<f64>> {
-        // Try up to 10 times to find a valid spawn position
-        for _ in 0..10 {
+    /// Check if a chunk is loaded in the simulation.
+    fn is_chunk_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        if let Some(chunk_storage) = &self.chunk_storage {
+            let chunks = chunk_storage.lock();
+            chunks.contains_key(&mclre_world::ChunkPos::new(chunk_x, chunk_z))
+        } else {
+            false
+        }
+    }
+
+    /// Try to find a valid spawn position in the given chunk for the category.
+    /// Returns the world position if found, None otherwise.
+    fn try_find_spawn_position_in_chunk(
+        &mut self,
+        chunk_x: i32,
+        chunk_z: i32,
+        config: SpawnCategoryConfig,
+        spawn_list: &[BiomeSpawnEntry],
+        players: &[&PlayerSpawnContext],
+    ) -> Option<Vec3<f64>> {
+        // LCE reference: get random position within chunk, then check spawn conditions
+        // We try up to 3 positions per attempt (matching reference's inner loop)
+        for _ in 0..3 {
             let (x, y, z) = {
                 let rng = self.rng();
-                (
-                    rng.next_int_bound(16) as f64,
-                    rng.next_int_bound(128) as f64,
-                    rng.next_int_bound(16) as f64,
-                )
+                let bx = chunk_x * 16 + rng.next_int_bound(16) as i32;
+                let bz = chunk_z * 16 + rng.next_int_bound(16) as i32;
+                // For land mobs, pick a random Y in the build height range
+                // For water mobs, we'll handle separately
+                let by = if config.category == MobCategory::WaterCreature
+                    || config.category == MobCategory::WaterAmbient
+                {
+                    rng.next_int_bound(64) as i32 // Water mobs spawn lower
+                } else {
+                    rng.next_int_bound(128) as i32 // Land mobs up to 128 (terrain height)
+                };
+                (bx as f64, by as f64, bz as f64)
             };
 
-            // Check if position is valid (air above, solid below, etc.)
-            if self.is_valid_spawn_position(x, y, z) {
-                return Some(Vec3::new(x, y, z));
+            // Check minimum distance from all players (24 blocks in LCE)
+            let too_close = players.iter().any(|p| {
+                let dx = p.position.x - x;
+                let dy = p.position.y - y;
+                let dz = p.position.z - z;
+                (dx * dx + dy * dy + dz * dz).sqrt() < config.min_spawn_dist
+            });
+            if too_close {
+                continue;
+            }
+
+            // Validate spawn position based on category
+            if config.category == MobCategory::WaterCreature
+                || config.category == MobCategory::WaterAmbient
+            {
+                if self.is_valid_water_spawn_position_at(x, y, z) {
+                    return Some(Vec3::new(x, y, z));
+                }
+            } else {
+                if self.is_valid_land_spawn_position_at(x, y, z, config.category) {
+                    return Some(Vec3::new(x, y, z));
+                }
             }
         }
         None
     }
 
-    fn find_water_spawn_position(&mut self) -> Option<Vec3<f64>> {
-        for _ in 0..10 {
-            let (x, y, z) = {
-                let rng = self.rng();
-                (
-                    rng.next_int_bound(16) as f64,
-                    rng.next_int_bound(64) as f64,
-                    rng.next_int_bound(16) as f64,
-                )
-            };
-
-            if self.is_valid_water_spawn_position(x, y, z) {
-                return Some(Vec3::new(x, y, z));
-            }
-        }
-        None
-    }
-
-    fn is_valid_spawn_position(&self, x: f64, y: f64, z: f64) -> bool {
+    /// Validate a land mob spawn position (creatures, monsters, ambient).
+    /// Matches LCE reference: solid block below, air at position, air above, not in liquid.
+    fn is_valid_land_spawn_position_at(
+        &self,
+        x: f64,
+        y: f64,
+        z: f64,
+        category: MobCategory,
+    ) -> bool {
         let block_pos = mclre_world::BlockPos::new(x as i32, y as i32, z as i32);
+        let below_pos = mclre_world::BlockPos::new(x as i32, (y - 1.0) as i32, z as i32);
+        let head_pos = mclre_world::BlockPos::new(x as i32, (y + 1.0) as i32, z as i32);
 
-        // Check if position is air
+        // Position must be air
         let block = self.get_block(block_pos);
         if block != Some(mclre_core::BlockStateId(0)) {
             return false;
         }
 
-        // Check block below is solid
-        let below_pos = mclre_world::BlockPos::new(x as i32, (y - 1.0) as i32, z as i32);
-        let below_block = self.get_block(below_pos);
-        if below_block == Some(mclre_core::BlockStateId(0)) {
-            return false;
-        }
-
-        // Check head space
-        let head_pos = mclre_world::BlockPos::new(x as i32, (y + 1.0) as i32, z as i32);
+        // Head space must be air
         let head_block = self.get_block(head_pos);
         if head_block != Some(mclre_core::BlockStateId(0)) {
             return false;
         }
 
+        // Block below must be solid and not unbreakable (bedrock)
+        let below_block = self.get_block(below_pos);
+        if below_block == Some(mclre_core::BlockStateId(0)) {
+            return false;
+        }
+        if below_block == Some(mclre_core::BlockStateId(7)) {
+            // Bedrock
+            return false;
+        }
+
+        // Position must not be in liquid
+        if self.is_liquid(block_pos) {
+            return false;
+        }
+
+        // For monsters, check light level (skylight < 8 typically)
+        if category == MobCategory::Monster {
+            if !self.is_dark_enough_for_monster_spawn(block_pos) {
+                return false;
+            }
+        }
+
+        // For creatures, check light level (skylight >= 9 typically) and grass block below
+        if category == MobCategory::Creature {
+            if !self.is_bright_enough_for_creature_spawn(block_pos) {
+                return false;
+            }
+            // Check for grass block below (creatures typically spawn on grass)
+            if !self.is_grass_block(below_pos) {
+                return false;
+            }
+        }
+
         true
     }
 
-    fn is_valid_water_spawn_position(&self, x: f64, y: f64, z: f64) -> bool {
+    /// Validate a water mob spawn position.
+    /// Matches LCE reference: deep water (5+ blocks deep), wide enough (5 blocks in each direction), air above.
+    fn is_valid_water_spawn_position_at(&self, x: f64, y: f64, z: f64) -> bool {
         let block_pos = mclre_world::BlockPos::new(x as i32, y as i32, z as i32);
+        let head_pos = mclre_world::BlockPos::new(x as i32, (y + 1.0) as i32, z as i32);
+
+        // Position must be water or air
         let block = self.get_block(block_pos);
-        if block != Some(mclre_core::BlockStateId(0)) && block != Some(mclre_core::BlockStateId(8)) && block != Some(mclre_core::BlockStateId(9)) {
-            return false; // Not air or water
+        if block != Some(mclre_core::BlockStateId(0))
+            && block != Some(mclre_core::BlockStateId(8))
+            && block != Some(mclre_core::BlockStateId(9))
+        {
+            return false;
         }
 
-        // Check water below
-        let below_pos = mclre_world::BlockPos::new(x as i32, (y - 1.0) as i32, z as i32);
-        let below_block = self.get_block(below_pos);
-        if below_block != Some(mclre_core::BlockStateId(8)) && below_block != Some(mclre_core::BlockStateId(9)) {
-            return false; // Not water
+        // Head space must be air
+        let head_block = self.get_block(head_pos);
+        if head_block != Some(mclre_core::BlockStateId(0)) {
+            return false;
         }
 
+        // Check water depth (5+ blocks of water below)
+        let mut liquid_count = 0;
+        for yo in 0..5 {
+            let check_pos = mclre_world::BlockPos::new(x as i32, (y - yo as f64) as i32, z as i32);
+            if self.is_liquid(check_pos) {
+                liquid_count += 1;
+            } else {
+                break;
+            }
+        }
+        if liquid_count < 5 {
+            return false;
+        }
+
+        // Check width (water 5 blocks in each cardinal direction at same Y)
+        let width_checks = [
+            (x + 5.0, y, z),
+            (x - 5.0, y, z),
+            (x, y, z + 5.0),
+            (x, y, z - 5.0),
+        ];
+        for (wx, wy, wz) in width_checks {
+            let check_pos = mclre_world::BlockPos::new(wx as i32, wy as i32, wz as i32);
+            if !self.is_liquid(check_pos) {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    /// Check if a block position contains liquid.
+    fn is_liquid(&self, pos: mclre_world::BlockPos) -> bool {
+        let block = self.get_block(pos);
+        matches!(
+            block,
+            Some(mclre_core::BlockStateId(8))
+                | Some(mclre_core::BlockStateId(9))
+                | Some(mclre_core::BlockStateId(10))
+                | Some(mclre_core::BlockStateId(11))
+        )
+    }
+
+    /// Check if a block is grass.
+    fn is_grass_block(&self, pos: mclre_world::BlockPos) -> bool {
+        // Grass block state ID would be looked up from registry
+        // For now, check for typical grass block (block state 2 in legacy)
+        matches!(self.get_block(pos), Some(mclre_core::BlockStateId(2)))
+    }
+
+    /// Check if light level is dark enough for monster spawn (sky light < 8).
+    fn is_dark_enough_for_monster_spawn(&self, pos: mclre_world::BlockPos) -> bool {
+        // In a full implementation, this would check sky light level at the position
+        // For now, we'll check if the block above is air (simplified)
+        // The reference checks actual light levels
+        true // Placeholder - full light system needed
+    }
+
+    /// Check if light level is bright enough for creature spawn (sky light >= 9).
+    fn is_bright_enough_for_creature_spawn(&self, pos: mclre_world::BlockPos) -> bool {
+        // Placeholder - full light system needed
         true
     }
 
@@ -3290,11 +3517,9 @@ impl SimLevel {
             if let Some(chunk) = chunks.get(&chunk_pos) {
                 let section_y = pos.pos.y.div_euclid(16) as usize;
                 if let Some(section) = chunk.section(section_y) {
-                    let local = mclre_world::LocalPos::new(
-                        pos.local_x(),
-                        pos.local_y(),
-                        pos.local_z(),
-                    ).ok()?;
+                    let local =
+                        mclre_world::LocalPos::new(pos.local_x(), pos.local_y(), pos.local_z())
+                            .ok()?;
                     return Some(section.get(local));
                 }
             }
@@ -3304,14 +3529,27 @@ impl SimLevel {
 
     fn get_category(&self, entity_type: EntityType) -> MobCategory {
         match entity_type {
-            EntityType::Zombie | EntityType::Creeper | EntityType::Skeleton |
-            EntityType::Spider | EntityType::Enderman | EntityType::Slime |
-            EntityType::Witch | EntityType::Silverfish | EntityType::CaveSpider |
-            EntityType::Ghast | EntityType::MagmaCube | EntityType::Blaze |
-            EntityType::ZombiePigman | EntityType::WitherSkeleton => MobCategory::Monster,
-            EntityType::Cow | EntityType::Pig | EntityType::Sheep |
-            EntityType::Chicken | EntityType::Wolf | EntityType::Mooshroom |
-            EntityType::Villager => MobCategory::Creature,
+            EntityType::Zombie
+            | EntityType::Creeper
+            | EntityType::Skeleton
+            | EntityType::Spider
+            | EntityType::Enderman
+            | EntityType::Slime
+            | EntityType::Witch
+            | EntityType::Silverfish
+            | EntityType::CaveSpider
+            | EntityType::Ghast
+            | EntityType::MagmaCube
+            | EntityType::Blaze
+            | EntityType::ZombiePigman
+            | EntityType::WitherSkeleton => MobCategory::Monster,
+            EntityType::Cow
+            | EntityType::Pig
+            | EntityType::Sheep
+            | EntityType::Chicken
+            | EntityType::Wolf
+            | EntityType::Mooshroom
+            | EntityType::Villager => MobCategory::Creature,
             EntityType::Bat => MobCategory::Ambient,
             EntityType::Squid => MobCategory::WaterCreature,
             _ => MobCategory::Misc,

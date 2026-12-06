@@ -1184,9 +1184,16 @@ impl<'a> crate::Decode<'a> for EntityAnimationPacket {
             3 => EntityAnimation::SwingOffhand,
             4 => EntityAnimation::CriticalEffect,
             5 => EntityAnimation::MagicCriticalEffect,
-            _ => return Err(crate::ProtocolError::DecodeFailed("invalid entity animation".into())),
+            _ => {
+                return Err(crate::ProtocolError::DecodeFailed(
+                    "invalid entity animation".into(),
+                ));
+            }
         };
-        Ok(Self { entity_id, animation })
+        Ok(Self {
+            entity_id,
+            animation,
+        })
     }
 }
 
@@ -1244,7 +1251,11 @@ impl<'a> crate::Decode<'a> for EntityAnimationStatePacket {
             10 => EntityAnimationState::Eat,
             11 => EntityAnimationState::BowPull,
             12 => EntityAnimationState::ShieldBlock,
-            _ => return Err(crate::ProtocolError::DecodeFailed("invalid entity animation state".into())),
+            _ => {
+                return Err(crate::ProtocolError::DecodeFailed(
+                    "invalid entity animation state".into(),
+                ));
+            }
         };
         Ok(Self { entity_id, state })
     }
@@ -1329,7 +1340,11 @@ impl<'a> crate::Decode<'a> for EntityStatusPacket {
             27 => EntityStatus::BeePollen,
             28 => EntityStatus::BeeDeath,
             29 => EntityStatus::CamelDash,
-            _ => return Err(crate::ProtocolError::DecodeFailed("invalid entity status".into())),
+            _ => {
+                return Err(crate::ProtocolError::DecodeFailed(
+                    "invalid entity status".into(),
+                ));
+            }
         };
         Ok(Self { entity_id, status })
     }
@@ -1533,7 +1548,10 @@ impl<'a> crate::Decode<'a> for EntityHeadRotation {
         }
         let entity_id = buf.get_i32();
         let head_yaw = buf.get_f32();
-        Ok(Self { entity_id, head_yaw })
+        Ok(Self {
+            entity_id,
+            head_yaw,
+        })
     }
 }
 
@@ -1588,7 +1606,10 @@ impl<'a> crate::Decode<'a> for EntityMetadata {
             let data_type = buf.get_u8();
             // Simplified - would need full metadata decoding
         }
-        Ok(Self { entity_id, metadata })
+        Ok(Self {
+            entity_id,
+            metadata,
+        })
     }
 }
 
@@ -1633,10 +1654,18 @@ impl<'a> crate::Decode<'a> for EntityEquipment {
             3 => EquipmentSlot::Legs,
             4 => EquipmentSlot::Chest,
             5 => EquipmentSlot::Head,
-            _ => return Err(crate::ProtocolError::DecodeFailed("invalid equipment slot".into())),
+            _ => {
+                return Err(crate::ProtocolError::DecodeFailed(
+                    "invalid equipment slot".into(),
+                ));
+            }
         };
         let item = crate::play::ItemStack::decode(buf)?;
-        Ok(Self { entity_id, slot, item })
+        Ok(Self {
+            entity_id,
+            slot,
+            item,
+        })
     }
 }
 

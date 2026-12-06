@@ -3,8 +3,8 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use mclre_core::Vec3;
 use mclre_identity::PlayerIdentity;
 use mclre_net::{LanDiscovery, ServerHandle, Transport, TransportError, UdpTransport};
+use mclre_protocol::play::{EntityAnimationState, EntityAnimationStatePacket};
 use mclre_protocol::{Encode, ProtocolError};
-use mclre_protocol::play::{EntityAnimationStatePacket, EntityAnimationState};
 use mclre_sim::{GameMode, SimRunner, SimWorld};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -311,7 +311,10 @@ impl Server {
 
             for client in clients.iter() {
                 if let Err(e) = client.transport.send(buf.clone()) {
-                    warn!("Failed to send animation state to client {}: {}", client.identity.username, e);
+                    warn!(
+                        "Failed to send animation state to client {}: {}",
+                        client.identity.username, e
+                    );
                 }
             }
         }

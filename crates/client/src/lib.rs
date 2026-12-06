@@ -12,17 +12,20 @@ use crossbeam_channel::{Receiver, Sender};
 use mclre_assets::{AssetManager, Identifier};
 use mclre_audio::{AudioEngine, AudioEngineConfig, SoundEventRegistry};
 use mclre_content_vanilla::block_states;
+use mclre_core::EntityType;
 use mclre_core::{BlockStateId, Vec3};
 use mclre_input::{Action, InputManager};
 use mclre_profiles::baseline;
-use mclre_render::{Entity, EntityModel, GpuEntity, generate_box_mesh, create_entity_mesh_buffers, MobModelRegistry, AnimationController, AnimationState, create_mob_gpu_entity};
-use mclre_core::EntityType;
-use wgpu::Device;
+use mclre_render::{
+    AnimationController, AnimationState, Entity, EntityModel, GpuEntity, MobModelRegistry,
+    create_entity_mesh_buffers, create_mob_gpu_entity, generate_box_mesh,
+};
+use mclre_ui::screens::CreateWorldScreen;
 use mclre_ui::{
     MainMenuScreen, Rect, ScreenManager, ScreenTransition, ScreenType, TitleScreen, UiContext,
 };
-use mclre_ui::screens::CreateWorldScreen;
 use mclre_worldgen::create_generator;
+use wgpu::Device;
 
 mod ui_renderer;
 use mclre_world::{ChunkColumn, ChunkPos, ChunkSection, LocalPos, WorldSizePreset};
@@ -314,12 +317,12 @@ fn chunk_data_to_column(
     block_state_model: &mclre_core::BlockStateModel,
 ) -> mclre_world::ChunkColumn {
     let mut sections = Vec::new();
-    
+
     // Create 16 sections (256 blocks tall / 16 = 16 sections)
     for section_y in 0..16 {
         let mut section = mclre_world::section::ChunkSection::air();
         let section_base_y = section_y * 16;
-        
+
         for x in 0..16 {
             for z in 0..16 {
                 for y in 0..16 {
@@ -327,17 +330,18 @@ fn chunk_data_to_column(
                     if block_idx < chunk_data.blocks.len() {
                         let state_id = chunk_data.blocks[block_idx];
                         if state_id != mclre_core::BlockStateId(0) {
-                            let local_pos = mclre_world::LocalPos::new(x as i32, y as i32, z as i32).unwrap();
+                            let local_pos =
+                                mclre_world::LocalPos::new(x as i32, y as i32, z as i32).unwrap();
                             section.set(local_pos, state_id);
                         }
                     }
                 }
             }
         }
-        
+
         sections.push(section);
     }
-    
+
     mclre_world::ChunkColumn::from_sections(chunk_pos, sections).expect("valid chunk column")
 }
 
@@ -495,7 +499,8 @@ impl Client {
     /// Set cursor state for gameplay mode (captured, confined, invisible).
     fn set_gameplay_cursor(&self) {
         if let Some(w) = &self.window {
-            w.set_cursor_grab(winit::window::CursorGrabMode::Confined).ok();
+            w.set_cursor_grab(winit::window::CursorGrabMode::Confined)
+                .ok();
             w.set_cursor_visible(false);
         }
         self.input.lock().set_mouse_captured(true);
@@ -565,11 +570,11 @@ impl Client {
                 0.1,
                 256.0,
             );
-            
+
             // Get device and queue arcs before mutable borrows
             let device = renderer.device_arc();
             let queue = renderer.queue_arc();
-            
+
             // Prepare UI pipeline before rendering
             renderer.ui_begin_frame();
             if let Some(screen_manager) = &self.screen_manager {
@@ -582,7 +587,7 @@ impl Client {
                 self.config.width as f32,
                 self.config.height as f32,
             );
-            
+
             // Render using the public API (legacy path renders same UI to all viewports)
             if let Err(e) = renderer.render_views(
                 &[view],
@@ -618,11 +623,15 @@ impl Client {
     ) {
         // Create a smaller atlas (e.g., 2048x2048 or max_dimension, whichever is smaller)
         let fallback_size = max_dimension.min(2048);
-        println!("Creating fallback atlas: {}x{}", fallback_size, fallback_size);
-        
+        println!(
+            "Creating fallback atlas: {}x{}",
+            fallback_size, fallback_size
+        );
+
         // Create a CPU-side texture atlas using the asset system
-        let mut cpu_atlas = mclre_assets::TextureAtlas::with_padding(fallback_size, fallback_size, 1);
-        
+        let mut cpu_atlas =
+            mclre_assets::TextureAtlas::with_padding(fallback_size, fallback_size, 1);
+
         // Map of (minecraft identifier -> actual file name without .png)
         // Using actual file names from game-assets/textures/block/
         let essential_textures: &[(&str, &str)] = &[
@@ -635,9 +644,9 @@ impl Client {
             ("minecraft:block/gravel", "gravel"),
             ("minecraft:block/log_oak", "log_oak"),
             ("minecraft:block/planks_oak", "planks_oak"),
-            ("minecraft:block/workbench_front", "workbench_front"),  // crafting table front
+            ("minecraft:block/workbench_front", "workbench_front"), // crafting table front
             ("minecraft:block/furnace_front", "furnace_front"),
-            ("minecraft:block/chest", "chest"),  // This might not exist as chest.png
+            ("minecraft:block/chest", "chest"), // This might not exist as chest.png
             ("minecraft:block/glass", "glass"),
             ("minecraft:block/coal_ore", "coal_ore"),
             ("minecraft:block/iron_ore", "iron_ore"),
@@ -658,7 +667,7 @@ impl Client {
             ("minecraft:block/log_dark_oak", "log_dark_oak"),
             ("minecraft:block/planks_dark_oak", "planks_dark_oak"),
         ];
-        
+
         let mut loaded_count = 0;
         for (texture_name, file_name) in essential_textures {
             // Try to load the texture from game-assets
@@ -666,41 +675,63 @@ impl Client {
                 Ok(id) => id,
                 Err(_) => continue,
             };
-            
+
             // Use the actual file name from the assets directory
             let texture_path = format!("textures/block/{}.png", file_name);
-            
+
             match asset_manager.load_texture(id.clone(), &texture_path) {
                 Ok(texture) => {
-                    println!("Successfully loaded texture: {} from {}", texture_name, texture_path);
+                    println!(
+                        "Successfully loaded texture: {} from {}",
+                        texture_name, texture_path
+                    );
                     match cpu_atlas.add_texture(id, &texture) {
                         Ok(_region) => {
                             loaded_count += 1;
                         }
                         Err(e) => {
-                            eprintln!("Failed to add texture {} to fallback atlas: {}", texture_name, e);
+                            eprintln!(
+                                "Failed to add texture {} to fallback atlas: {}",
+                                texture_name, e
+                            );
                         }
                     }
                 }
                 Err(e) => {
-                    eprintln!("Failed to load texture {} from {}: {}", texture_name, texture_path, e);
+                    eprintln!(
+                        "Failed to load texture {} from {}: {}",
+                        texture_name, texture_path, e
+                    );
                 }
             }
         }
-        
-        println!("Loaded {} essential textures into fallback atlas", loaded_count);
-        
+
+        println!(
+            "Loaded {} essential textures into fallback atlas",
+            loaded_count
+        );
+
         // If we loaded at least some textures, upload the atlas
         if loaded_count > 0 {
-            let uvs: std::collections::HashMap<String, [f32; 4]> = cpu_atlas.regions.iter()
-                .map(|(id, region)| (id.to_string(), [region.u_min, region.v_min, region.u_max, region.v_max]))
+            let uvs: std::collections::HashMap<String, [f32; 4]> = cpu_atlas
+                .regions
+                .iter()
+                .map(|(id, region)| {
+                    (
+                        id.to_string(),
+                        [region.u_min, region.v_min, region.u_max, region.v_max],
+                    )
+                })
                 .collect();
-            
+
             let gpu_texture = &cpu_atlas.texture;
             if let Err(e) = renderer.set_texture_atlas(gpu_texture, uvs, 1) {
                 eprintln!("Failed to upload fallback atlas: {}", e);
             } else {
-                println!("Fallback atlas uploaded successfully with {} textures", loaded_count);
+                println!(
+                    "Fallback atlas uploaded successfully with {} textures",
+                    loaded_count
+                );
             }
         } else {
             // Ultimate fallback: 1x1 white texture
@@ -708,7 +739,7 @@ impl Client {
             let fallback_texture = mclre_assets::Texture::from_rgba(1, 1, vec![255, 255, 255, 255]);
             let mut fallback_uvs = std::collections::HashMap::new();
             fallback_uvs.insert("fallback".to_string(), [0.0, 0.0, 1.0, 1.0]);
-            
+
             if let Err(e) = renderer.set_texture_atlas(&fallback_texture, fallback_uvs, 1) {
                 eprintln!("Failed to create fallback atlas: {}", e);
             }
@@ -718,10 +749,10 @@ impl Client {
     /// Creates test entities for entity rendering verification using the new MobModelRegistry.
     fn create_test_entities(device: &Device) -> Vec<GpuEntity> {
         let mut entities = Vec::new();
-        
+
         // Create the mob model registry
         let mob_model_registry = MobModelRegistry::new();
-        
+
         // Create a test entity (Zombie) at position (5, 64, 5) using the new mob model system
         let zombie_model = mob_model_registry.get_or_default(EntityType::Zombie);
         let mut zombie_anim = AnimationController::new();
@@ -737,7 +768,7 @@ impl Client {
             &zombie_anim,
         );
         entities.push(zombie_entity);
-        
+
         // Create a test entity (Pig) at position (8, 64, 5) using the new mob model system
         let pig_model = mob_model_registry.get_or_default(EntityType::Pig);
         let mut pig_anim = AnimationController::new();
@@ -753,7 +784,7 @@ impl Client {
             &pig_anim,
         );
         entities.push(pig_entity);
-        
+
         // Create a test entity (Chicken) at position (5, 64, 8) using the new mob model system
         let chicken_model = mob_model_registry.get_or_default(EntityType::Chicken);
         let mut chicken_anim = AnimationController::new();
@@ -769,7 +800,7 @@ impl Client {
             &chicken_anim,
         );
         entities.push(chicken_entity);
-        
+
         entities
     }
 
@@ -904,35 +935,57 @@ impl Client {
                 Ok(texture) => {
                     let (width, height) = texture.dimensions();
                     println!("Loaded pre-built atlas: {width}x{height}");
-                    
+
                     // Validate atlas dimensions against GPU limits
                     let max_dimension = renderer.device().limits().max_texture_dimension_2d;
                     // Also check texture size in bytes (render crate has 128MB limit)
                     let atlas_size_bytes = (width as u64) * (height as u64) * 4; // RGBA8 = 4 bytes per pixel
                     const MAX_ATLAS_SIZE: u64 = 128 * 1024 * 1024; // 128MB limit from render crate
-                    
-                    if width > max_dimension || height > max_dimension || atlas_size_bytes > MAX_ATLAS_SIZE {
+
+                    if width > max_dimension
+                        || height > max_dimension
+                        || atlas_size_bytes > MAX_ATLAS_SIZE
+                    {
                         eprintln!(
                             "Atlas {}x{} exceeds GPU limits (max dimension: {}, max size: 128MB), creating fallback",
                             width, height, max_dimension
                         );
                         // Create a smaller fallback atlas with essential textures
-                        Self::create_fallback_atlas(&mut renderer, max_dimension, &mut asset_manager);
+                        Self::create_fallback_atlas(
+                            &mut renderer,
+                            max_dimension,
+                            &mut asset_manager,
+                        );
                     } else {
                         // Upload atlas to GPU (clone uvs since set_texture_atlas takes ownership)
                         let padding = 1;
                         let uvs_for_upload = uvs.clone();
-                        if let Err(e) = renderer.set_texture_atlas(&texture, uvs_for_upload, padding) {
+                        if let Err(e) =
+                            renderer.set_texture_atlas(&texture, uvs_for_upload, padding)
+                        {
                             eprintln!("Failed to upload texture atlas: {}. Using fallback.", e);
-                            Self::create_fallback_atlas(&mut renderer, max_dimension, &mut asset_manager);
+                            Self::create_fallback_atlas(
+                                &mut renderer,
+                                max_dimension,
+                                &mut asset_manager,
+                            );
                         } else {
                             // Check if the render crate's fallback was used (1x1 texture)
                             let (atlas_width, atlas_height) = renderer.texture_atlas_dimensions();
                             if atlas_width == 1 && atlas_height == 1 {
-                                eprintln!("Render crate fallback detected (1x1 texture). Using our own fallback with actual textures.");
-                                Self::create_fallback_atlas(&mut renderer, max_dimension, &mut asset_manager);
+                                eprintln!(
+                                    "Render crate fallback detected (1x1 texture). Using our own fallback with actual textures."
+                                );
+                                Self::create_fallback_atlas(
+                                    &mut renderer,
+                                    max_dimension,
+                                    &mut asset_manager,
+                                );
                             } else {
-                                println!("Texture atlas uploaded successfully: {}x{}", atlas_width, atlas_height);
+                                println!(
+                                    "Texture atlas uploaded successfully: {}x{}",
+                                    atlas_width, atlas_height
+                                );
                             }
                         }
                     }
@@ -991,7 +1044,10 @@ impl Client {
                 }
             }
             Err(e) => {
-                eprintln!("Failed to initialize audio engine: {}. Continuing without audio.", e);
+                eprintln!(
+                    "Failed to initialize audio engine: {}. Continuing without audio.",
+                    e
+                );
                 client.audio_engine = None;
             }
         }
@@ -1160,10 +1216,17 @@ impl Client {
                                         }
                                         ScreenTransition::MainMenuToPlay => {
                                             // Check if we're coming from CreateWorldScreen to get settings
-                                            let world_settings = if let Some(current) = screen_manager.get_current() {
+                                            let world_settings = if let Some(current) =
+                                                screen_manager.get_current()
+                                            {
                                                 if current == ScreenType::CreateWorld {
-                                                    if let Some(create_screen) = screen_manager.get_screen_mut(ScreenType::CreateWorld) {
-                                                        if let Some(cw_screen) = create_screen.as_any_mut().downcast_mut::<CreateWorldScreen>() {
+                                                    if let Some(create_screen) = screen_manager
+                                                        .get_screen_mut(ScreenType::CreateWorld)
+                                                    {
+                                                        if let Some(cw_screen) = create_screen
+                                                            .as_any_mut()
+                                                            .downcast_mut::<CreateWorldScreen>()
+                                                        {
                                                             cw_screen.get_world_settings()
                                                         } else {
                                                             None
@@ -1177,7 +1240,7 @@ impl Client {
                                             } else {
                                                 None
                                             };
-                                            
+
                                             screen_manager.pop_screen(ui_context).ok();
                                             screen_manager.set_current_screen(None); // Enter gameplay
                                             // Start the integrated server now
@@ -1188,18 +1251,31 @@ impl Client {
                                             }
                                             // Create the world using actual worldgen
                                             if let Some(settings) = world_settings {
-                                                client.pending_world_settings = Some(settings.clone());
+                                                client.pending_world_settings =
+                                                    Some(settings.clone());
                                                 let profile = baseline();
-                                                let mut generator = create_generator(&profile, settings.seed, WorldSizePreset::Classic);
+                                                let mut generator = create_generator(
+                                                    &profile,
+                                                    settings.seed,
+                                                    WorldSizePreset::Classic,
+                                                );
                                                 // Generate initial chunks around spawn (3x3 area)
                                                 for cx in -1..=1 {
                                                     for cz in -1..=1 {
                                                         let chunk_pos = ChunkPos::new(cx, cz);
-                                                        let mut chunk_data = generator.generate_chunk(chunk_pos);
-                                                        generator.post_process_chunk(chunk_pos, &mut chunk_data);
-                                                        
+                                                        let mut chunk_data =
+                                                            generator.generate_chunk(chunk_pos);
+                                                        generator.post_process_chunk(
+                                                            chunk_pos,
+                                                            &mut chunk_data,
+                                                        );
+
                                                         // Convert ChunkData to ChunkColumn
-                                                        let column = chunk_data_to_column(chunk_pos, chunk_data, &client.block_state_model);
+                                                        let column = chunk_data_to_column(
+                                                            chunk_pos,
+                                                            chunk_data,
+                                                            &client.block_state_model,
+                                                        );
                                                         client.world.set_chunk(Arc::new(column));
                                                     }
                                                 }
@@ -1208,7 +1284,8 @@ impl Client {
                                                 let (block_state_model, columns) =
                                                     create_flat_test_world()
                                                         .expect("Failed to create flat test world");
-                                                client.block_state_model = Arc::new(block_state_model);
+                                                client.block_state_model =
+                                                    Arc::new(block_state_model);
                                                 for (pos, column) in columns {
                                                     client.world.set_chunk(Arc::new(column));
                                                 }
@@ -1312,7 +1389,9 @@ impl Client {
                             if input.just_pressed(mclre_input::Action::Pause) {
                                 if let Some(screen_manager) = &mut client.screen_manager {
                                     let ui_context = client.ui_context.as_mut().unwrap();
-                                    screen_manager.push_screen(ScreenType::Pause, ui_context).ok();
+                                    screen_manager
+                                        .push_screen(ScreenType::Pause, ui_context)
+                                        .ok();
                                     client.set_menu_cursor();
                                 }
                             }

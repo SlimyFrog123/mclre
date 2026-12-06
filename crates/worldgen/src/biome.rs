@@ -1,7 +1,7 @@
 //! Biome definitions matching LCE reference
 
 use crate::layer::{GeneratorType, Layer};
-use mclre_core::{GameRandom, EntityType};
+use mclre_core::{EntityType, GameRandom};
 
 /// Biome IDs matching LCE reference
 #[repr(u8)]
@@ -844,11 +844,11 @@ impl BiomeRegistry {
             true,
         );
     }
-    
+
     /// Configure mob spawn data for all biomes after registration
     fn configure_spawn_data(&mut self) {
         use mclre_core::EntityType;
-        
+
         // Common spawn entries (matching LCE reference)
         let sheep = BiomeSpawnEntry::new(EntityType::Sheep, 12, 4, 4);
         let pig = BiomeSpawnEntry::new(EntityType::Pig, 10, 4, 4);
@@ -857,7 +857,7 @@ impl BiomeRegistry {
         let wolf = BiomeSpawnEntry::new(EntityType::Wolf, 5, 4, 4);
         let squid = BiomeSpawnEntry::new(EntityType::Squid, 10, 1, 4);
         let bat = BiomeSpawnEntry::new(EntityType::Bat, 10, 8, 8);
-        
+
         let zombie = BiomeSpawnEntry::new(EntityType::Zombie, 100, 4, 4);
         let creeper = BiomeSpawnEntry::new(EntityType::Creeper, 100, 1, 4);
         let skeleton = BiomeSpawnEntry::new(EntityType::Skeleton, 100, 1, 4);
@@ -865,11 +865,11 @@ impl BiomeRegistry {
         let enderman = BiomeSpawnEntry::new(EntityType::Enderman, 10, 1, 4);
         let slime = BiomeSpawnEntry::new(EntityType::Slime, 50, 1, 4);
         let witch = BiomeSpawnEntry::new(EntityType::Witch, 5, 1, 1);
-        
+
         let ghast = BiomeSpawnEntry::new(EntityType::Ghast, 50, 4, 4);
         let zombie_pigman = BiomeSpawnEntry::new(EntityType::ZombiePigman, 100, 4, 4);
         let magma_cube = BiomeSpawnEntry::new(EntityType::MagmaCube, 1, 4, 4);
-        
+
         // Configure spawn data for each biome
         if let Some(biome) = self.biomes[BiomeId::Ocean as usize].as_mut() {
             biome.spawn_water_creatures = vec![squid];

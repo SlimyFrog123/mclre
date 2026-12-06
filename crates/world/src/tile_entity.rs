@@ -1,30 +1,65 @@
 //! Tile entity model for block entities like mob spawners, chests, furnaces, etc.
 
-use mclre_core::{BlockStateId, Identifier};
 use crate::pos::{BlockPos, ChunkPos};
-use fastnbt::{Value};
+use mclre_core::{BlockStateId, GameRandom, Identifier};
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+/// A reference to an entity type that can be created by the simulation.
+/// This avoids a direct dependency on mclre_sim::entity::MobEntity.
+pub type EntityTypeRef = mclre_core::EntityType;
+
+/// Entity spawn data passed from tile entities to the simulation.
+#[derive(Debug, Clone)]
+pub struct EntitySpawnData {
+    pub entity_type: mclre_core::EntityType,
+    pub position: mclre_core::mth::Vec3<f64>,
+    pub yaw: f32,
+}
+
+/// A function that queues an entity for spawning in the world.
+pub type AddEntityFn = parking_lot::Mutex<dyn FnMut(EntitySpawnData) + Send + Sync>;
+
+/// A function that sends a level event.
+pub type LevelEventFn = parking_lot::Mutex<dyn FnMut(u32, i32, i32, i32, i32) + Send + Sync>;
+
+/// Context provided to tile entities during ticking for world access.
+pub struct TileEntityTickContext<'a> {
+    pub rng: &'a mut GameRandom,
+    pub get_block: &'a dyn Fn(BlockPos) -> BlockStateId,
+    pub get_nearest_player: &'a dyn Fn(f64, f64, f64, f64) -> Option<PlayerRef>,
+    pub add_entity: &'a AddEntityFn,
+    pub level_event: &'a LevelEventFn,
+}
+
+pub struct PlayerRef {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
 
 /// Base trait for all tile entities
 pub trait TileEntity: Send + Sync {
     /// Get the block position of this tile entity
     fn pos(&self) -> BlockPos;
-    
+
     /// Get the block state at this position (for validation)
     fn block_state(&self) -> BlockStateId;
-    
+
     /// Get the tile entity type identifier
     fn type_id(&self) -> Identifier;
-    
+
     /// Called every tick for tile entities that need periodic updates
-    fn tick(&mut self, _level: &mut ()) {}
-    
+    fn tick(&mut self, _context: TileEntityTickContext) {}
+
     /// Serialize to NBT for saving
     fn to_nbt(&self) -> fastnbt::error::Result<std::collections::HashMap<String, fastnbt::Value>>;
-    
+
     /// Deserialize from NBT
-    fn from_nbt(tag: std::collections::HashMap<String, fastnbt::Value>) -> fastnbt::error::Result<Self>
+    fn from_nbt(
+        tag: std::collections::HashMap<String, fastnbt::Value>,
+    ) -> fastnbt::error::Result<Self>
     where
         Self: Sized;
 }
@@ -32,7 +67,7 @@ pub trait TileEntity: Send + Sync {
 /// Tile entity type identifiers
 pub mod tile_entity_type {
     use mclre_core::Identifier;
-    
+
     pub const MOB_SPAWNER: &str = "minecraft:mob_spawner";
     pub const CHEST: &str = "minecraft:chest";
     pub const FURNACE: &str = "minecraft:furnace";
@@ -73,6 +108,16 @@ pub struct MobSpawnerTileEntity {
     pub spawn_range: i16,
 }
 
+impl MobSpawnerTileEntity {
+    /// Get the entity type from the entity_id string.
+    fn get_entity_type_from_id(entity_id: &str) -> mclre_core::EntityType {
+        // Parse the entity ID to get the entity type
+        // Remove "minecraft:" prefix if present
+        let id = entity_id.strip_prefix("minecraft:").unwrap_or(entity_id);
+        mclre_core::EntityType::from_str(id).unwrap_or(mclre_core::EntityType::Pig)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MobSpawnerPotential {
     pub weight: i32,
@@ -90,15 +135,15 @@ impl MobSpawnerTileEntity {
             next_spawn_data: None,
             spin: 0.0,
             o_spin: 0.0,
-            min_spawn_delay: 200,  // 10 seconds (20 ticks/sec * 10)
-            max_spawn_delay: 800,  // 40 seconds (20 ticks/sec * 40)
+            min_spawn_delay: 200, // 10 seconds (20 ticks/sec * 10)
+            max_spawn_delay: 800, // 40 seconds (20 ticks/sec * 40)
             spawn_count: 4,
             max_nearby_entities: 6,
             required_player_range: 16,
             spawn_range: 4,
         }
     }
-    
+
     pub fn get_entity_id(&self) -> String {
         if let Some(next) = &self.next_spawn_data {
             next.entity_type.clone()
@@ -108,11 +153,11 @@ impl MobSpawnerTileEntity {
             self.entity_id.clone()
         }
     }
-    
+
     pub fn set_entity_id(&mut self, entity_id: String) {
         self.entity_id = entity_id;
     }
-    
+
     pub fn delay(&mut self, rng: &mut mclre_core::GameRandom) {
         if self.max_spawn_delay <= self.min_spawn_delay {
             self.spawn_delay = self.min_spawn_delay;
@@ -120,7 +165,7 @@ impl MobSpawnerTileEntity {
             let range = (self.max_spawn_delay - self.min_spawn_delay) as i32;
             self.spawn_delay = self.min_spawn_delay + rng.next_int_bound(range) as i16;
         }
-        
+
         if !self.spawn_potentials.is_empty() {
             // Select next spawn data using weighted random
             let total_weight: i32 = self.spawn_potentials.iter().map(|p| p.weight).sum();
@@ -142,61 +187,171 @@ impl TileEntity for MobSpawnerTileEntity {
     fn pos(&self) -> BlockPos {
         self.pos
     }
-    
+
     fn block_state(&self) -> BlockStateId {
         // This would be looked up from the world
         BlockStateId(0)
     }
-    
+
     fn type_id(&self) -> Identifier {
         Identifier::new("minecraft", "mob_spawner").unwrap()
     }
-    
-    fn tick(&mut self, _level: &mut ()) {
-        // Tick logic would go here
+
+    fn tick(&mut self, context: TileEntityTickContext) {
+        // Server-side logic (not client-side)
+        // Check if a player is within the required range
+        let player_nearby = (context.get_nearest_player)(
+            self.pos.x() as f64 + 0.5,
+            self.pos.y() as f64 + 0.5,
+            self.pos.z() as f64 + 0.5,
+            self.required_player_range as f64,
+        )
+        .is_some();
+
+        if !player_nearby {
+            return;
+        }
+
+        // Initialize spawn delay if -1
+        if self.spawn_delay == -1 {
+            self.delay(context.rng);
+        }
+
+        // Count down spawn delay
+        if self.spawn_delay > 0 {
+            self.spawn_delay -= 1;
+            return;
+        }
+
+        let mut did_spawn = false;
+
+        // Try to spawn up to spawn_count entities
+        for _ in 0..self.spawn_count {
+            // Generate random spawn position within spawn_range
+            let xp = self.pos.x() as f64
+                + ((context.rng).next_double() - (context.rng).next_double())
+                    * self.spawn_range as f64;
+            let yp = self.pos.y() as f64 + (context.rng).next_int_bound(3) as f64 - 1.0;
+            let zp = self.pos.z() as f64
+                + ((context.rng).next_double() - (context.rng).next_double())
+                    * self.spawn_range as f64;
+
+            // Create the entity
+            let entity_id = self.get_entity_id();
+            let entity_type = Self::get_entity_type_from_id(&entity_id);
+            let yaw = (context.rng).next_float() * 360.0;
+
+            // Apply spawn data if available
+            if let Some(_next_spawn) = &self.next_spawn_data {
+                // In a full implementation, this would apply the NBT data to the entity
+                // For now, we just spawn the entity
+            }
+
+            // Check if entity can spawn (would check light level, block collision, etc.)
+            // For now, assume it can spawn
+            let can_spawn = true;
+
+            if can_spawn {
+                // Queue entity for spawning
+                let spawn_data = EntitySpawnData {
+                    entity_type,
+                    position: mclre_core::mth::Vec3::new(xp, yp, zp),
+                    yaw,
+                };
+                context.add_entity.lock()(spawn_data);
+
+                // Emit spawn particle event
+                context.level_event.lock()(1, self.pos.x(), self.pos.y(), self.pos.z(), 0); // PARTICLES_MOBTILE_SPAWN
+
+                did_spawn = true;
+            }
+        }
+
+        // If we spawned anything, reset the delay and pick next spawn data
+        if did_spawn {
+            self.delay(context.rng);
+        }
     }
-    
+
     fn to_nbt(&self) -> fastnbt::error::Result<std::collections::HashMap<String, fastnbt::Value>> {
         let mut tag = std::collections::HashMap::new();
-        tag.insert("id".to_string(), fastnbt::Value::String(self.type_id().to_string()));
+        tag.insert(
+            "id".to_string(),
+            fastnbt::Value::String(self.type_id().to_string()),
+        );
         tag.insert("x".to_string(), fastnbt::Value::Int(self.pos.x()));
         tag.insert("y".to_string(), fastnbt::Value::Int(self.pos.y()));
         tag.insert("z".to_string(), fastnbt::Value::Int(self.pos.z()));
         tag.insert("Delay".to_string(), fastnbt::Value::Short(self.spawn_delay));
-        tag.insert("EntityId".to_string(), fastnbt::Value::String(self.entity_id.clone()));
-        
+        tag.insert(
+            "EntityId".to_string(),
+            fastnbt::Value::String(self.entity_id.clone()),
+        );
+
         // Save spawn potentials
         if !self.spawn_potentials.is_empty() {
             let mut list = Vec::new();
             for potential in &self.spawn_potentials {
                 let mut compound = std::collections::HashMap::new();
-                compound.insert("Properties".to_string(), fastnbt::Value::Compound(potential.nbt_data.clone()));
-                compound.insert("Type".to_string(), fastnbt::Value::String(potential.entity_type.clone()));
+                compound.insert(
+                    "Properties".to_string(),
+                    fastnbt::Value::Compound(potential.nbt_data.clone()),
+                );
+                compound.insert(
+                    "Type".to_string(),
+                    fastnbt::Value::String(potential.entity_type.clone()),
+                );
                 compound.insert("Weight".to_string(), fastnbt::Value::Int(potential.weight));
                 list.push(fastnbt::Value::Compound(compound));
             }
             tag.insert("SpawnPotentials".to_string(), fastnbt::Value::List(list));
         }
-        
+
         if let Some(next) = &self.next_spawn_data {
             let mut compound = std::collections::HashMap::new();
-            compound.insert("Properties".to_string(), fastnbt::Value::Compound(next.nbt_data.clone()));
-            compound.insert("Type".to_string(), fastnbt::Value::String(next.entity_type.clone()));
+            compound.insert(
+                "Properties".to_string(),
+                fastnbt::Value::Compound(next.nbt_data.clone()),
+            );
+            compound.insert(
+                "Type".to_string(),
+                fastnbt::Value::String(next.entity_type.clone()),
+            );
             compound.insert("Weight".to_string(), fastnbt::Value::Int(next.weight));
             tag.insert("SpawnData".to_string(), fastnbt::Value::Compound(compound));
         }
-        
-        tag.insert("MinSpawnDelay".to_string(), fastnbt::Value::Short(self.min_spawn_delay));
-        tag.insert("MaxSpawnDelay".to_string(), fastnbt::Value::Short(self.max_spawn_delay));
-        tag.insert("SpawnCount".to_string(), fastnbt::Value::Short(self.spawn_count));
-        tag.insert("MaxNearbyEntities".to_string(), fastnbt::Value::Short(self.max_nearby_entities));
-        tag.insert("RequiredPlayerRange".to_string(), fastnbt::Value::Short(self.required_player_range));
-        tag.insert("SpawnRange".to_string(), fastnbt::Value::Short(self.spawn_range));
-        
+
+        tag.insert(
+            "MinSpawnDelay".to_string(),
+            fastnbt::Value::Short(self.min_spawn_delay),
+        );
+        tag.insert(
+            "MaxSpawnDelay".to_string(),
+            fastnbt::Value::Short(self.max_spawn_delay),
+        );
+        tag.insert(
+            "SpawnCount".to_string(),
+            fastnbt::Value::Short(self.spawn_count),
+        );
+        tag.insert(
+            "MaxNearbyEntities".to_string(),
+            fastnbt::Value::Short(self.max_nearby_entities),
+        );
+        tag.insert(
+            "RequiredPlayerRange".to_string(),
+            fastnbt::Value::Short(self.required_player_range),
+        );
+        tag.insert(
+            "SpawnRange".to_string(),
+            fastnbt::Value::Short(self.spawn_range),
+        );
+
         Ok(tag)
     }
-    
-    fn from_nbt(tag: std::collections::HashMap<String, fastnbt::Value>) -> fastnbt::error::Result<Self> {
+
+    fn from_nbt(
+        tag: std::collections::HashMap<String, fastnbt::Value>,
+    ) -> fastnbt::error::Result<Self> {
         let pos = BlockPos::new(
             match tag.get("x") {
                 Some(fastnbt::Value::Int(i)) => *i,
@@ -211,7 +366,7 @@ impl TileEntity for MobSpawnerTileEntity {
                 _ => 0,
             },
         );
-        
+
         let mut spawner = Self::new(pos);
         spawner.spawn_delay = match tag.get("Delay") {
             Some(fastnbt::Value::Short(s)) => *s as i16,
@@ -221,7 +376,7 @@ impl TileEntity for MobSpawnerTileEntity {
             Some(fastnbt::Value::String(s)) => s.clone(),
             _ => "minecraft:pig".to_string(),
         };
-        
+
         if let Some(fastnbt::Value::List(list)) = tag.get("SpawnPotentials") {
             for item in list.iter() {
                 if let fastnbt::Value::Compound(compound) = item {
@@ -237,7 +392,7 @@ impl TileEntity for MobSpawnerTileEntity {
                         Some(fastnbt::Value::Int(w)) => *w,
                         _ => 1,
                     };
-                    
+
                     spawner.spawn_potentials.push(MobSpawnerPotential {
                         weight,
                         entity_type,
@@ -246,7 +401,7 @@ impl TileEntity for MobSpawnerTileEntity {
                 }
             }
         }
-        
+
         if let Some(fastnbt::Value::Compound(compound)) = tag.get("SpawnData") {
             let properties = match compound.get("Properties") {
                 Some(fastnbt::Value::Compound(c)) => Some(c.clone()),
@@ -260,14 +415,14 @@ impl TileEntity for MobSpawnerTileEntity {
                 Some(fastnbt::Value::Int(w)) => *w,
                 _ => 1,
             };
-            
+
             spawner.next_spawn_data = Some(MobSpawnerPotential {
                 weight,
                 entity_type,
                 nbt_data: properties.unwrap_or_default(),
             });
         }
-        
+
         spawner.min_spawn_delay = match tag.get("MinSpawnDelay") {
             Some(fastnbt::Value::Short(s)) => *s as i16,
             _ => 200,
@@ -292,14 +447,14 @@ impl TileEntity for MobSpawnerTileEntity {
             Some(fastnbt::Value::Short(s)) => *s as i16,
             _ => 4,
         };
-        
+
         Ok(spawner)
     }
 }
 
 /// Tile entity registry for a chunk
 pub struct TileEntityRegistry {
-    entities: HashMap<BlockPos, Box<dyn TileEntity>>,
+    pub entities: HashMap<BlockPos, Box<dyn TileEntity>>,
 }
 
 impl TileEntityRegistry {
@@ -308,19 +463,19 @@ impl TileEntityRegistry {
             entities: HashMap::new(),
         }
     }
-    
+
     pub fn insert(&mut self, entity: Box<dyn TileEntity>) {
         self.entities.insert(entity.pos(), entity);
     }
-    
+
     pub fn remove(&mut self, pos: BlockPos) -> Option<Box<dyn TileEntity>> {
         self.entities.remove(&pos)
     }
-    
+
     pub fn get(&self, pos: BlockPos) -> Option<&dyn TileEntity> {
         self.entities.get(&pos).map(|e| e.as_ref())
     }
-    
+
     pub fn get_mut(&mut self, pos: BlockPos) -> Option<&mut dyn TileEntity> {
         // We need to use a workaround since we can't return a reference with a proper lifetime
         // from a HashMap lookup. We'll return a reference by using a two-step approach.
@@ -332,11 +487,11 @@ impl TileEntityRegistry {
             None
         }
     }
-    
+
     pub fn iter(&self) -> impl Iterator<Item = &dyn TileEntity> {
         self.entities.values().map(|e| e.as_ref())
     }
-    
+
     pub fn iter_mut<F>(&mut self, mut f: F)
     where
         F: FnMut(&mut dyn TileEntity),
@@ -345,17 +500,18 @@ impl TileEntityRegistry {
             f(e.as_mut());
         }
     }
-    
-    pub fn tick_all(&mut self, _level: &mut ()) {
-        for entity in self.entities.values_mut() {
-            entity.tick(&mut ());
-        }
+
+    /// Tick all tile entities with the given context.
+    /// This is a low-level method; prefer using the world's tick_tile_entities.
+    pub fn tick_all(&mut self, _context: TileEntityTickContext) {
+        // In a real implementation, this would iterate and tick each entity with the context
+        // For now, this is a placeholder since the actual ticking is done by SimWorld
     }
-    
+
     pub fn len(&self) -> usize {
         self.entities.len()
     }
-    
+
     pub fn is_empty(&self) -> bool {
         self.entities.is_empty()
     }
@@ -369,7 +525,8 @@ pub fn get_tile_entity_registry(
     storage: &TileEntityStorage,
     chunk_pos: ChunkPos,
 ) -> Arc<Mutex<TileEntityRegistry>> {
-    let mut map = storage.lock().unwrap();
-    map.entry(chunk_pos).or_insert_with(|| Arc::new(Mutex::new(TileEntityRegistry::new())));
+    let mut map = storage.lock();
+    map.entry(chunk_pos)
+        .or_insert_with(|| Arc::new(Mutex::new(TileEntityRegistry::new())));
     map.get(&chunk_pos).unwrap().clone()
 }

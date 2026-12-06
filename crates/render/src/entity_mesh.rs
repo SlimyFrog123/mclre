@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use mclre_core::{Vec3, EntityType};
+use mclre_core::{EntityType, Vec3};
 use mclre_sim::entity::Entity;
-use wgpu::{Buffer, BufferUsages, Device};
 use wgpu::util::DeviceExt;
+use wgpu::{Buffer, BufferUsages, Device};
 
 /// Vertex format for entity meshes (billboard or model-based).
 #[repr(C)]
@@ -39,22 +39,25 @@ impl EntityVertex {
     }
 
     pub fn new_skinned(
-        x: i32, y: i32, z: i32, 
-        u: u8, v: u8, layer: u16, color: u32,
-        bone_weights: [f32; 4], 
-        bone_indices: [u32; 4]
+        x: i32,
+        y: i32,
+        z: i32,
+        u: u8,
+        v: u8,
+        layer: u16,
+        color: u32,
+        bone_weights: [f32; 4],
+        bone_indices: [u32; 4],
     ) -> Self {
-        let weights_packed = 
-            ((bone_weights[0] * 255.0) as u32 & 0xFF) |
-            (((bone_weights[1] * 255.0) as u32 & 0xFF) << 8) |
-            (((bone_weights[2] * 255.0) as u32 & 0xFF) << 16) |
-            (((bone_weights[3] * 255.0) as u32 & 0xFF) << 24);
-        
-        let indices_packed = 
-            (bone_indices[0] & 0xFF) |
-            ((bone_indices[1] & 0xFF) << 8) |
-            ((bone_indices[2] & 0xFF) << 16) |
-            ((bone_indices[3] & 0xFF) << 24);
+        let weights_packed = ((bone_weights[0] * 255.0) as u32 & 0xFF)
+            | (((bone_weights[1] * 255.0) as u32 & 0xFF) << 8)
+            | (((bone_weights[2] * 255.0) as u32 & 0xFF) << 16)
+            | (((bone_weights[3] * 255.0) as u32 & 0xFF) << 24);
+
+        let indices_packed = (bone_indices[0] & 0xFF)
+            | ((bone_indices[1] & 0xFF) << 8)
+            | ((bone_indices[2] & 0xFF) << 16)
+            | ((bone_indices[3] & 0xFF) << 24);
 
         Self {
             position: ((x as u32) & 0x3FF)
@@ -119,7 +122,15 @@ pub struct GpuEntity {
 }
 
 impl GpuEntity {
-    pub fn new(entity_id: i32, entity_type: EntityType, position: Vec3<f64>, yaw: f32, pitch: f32, mesh: EntityMeshBuffers, index_count: u32) -> Self {
+    pub fn new(
+        entity_id: i32,
+        entity_type: EntityType,
+        position: Vec3<f64>,
+        yaw: f32,
+        pitch: f32,
+        mesh: EntityMeshBuffers,
+        index_count: u32,
+    ) -> Self {
         Self {
             entity_id,
             entity_type,
@@ -217,7 +228,7 @@ pub fn generate_billboard_mesh(
 ) -> (Vec<EntityVertex>, Vec<u32>) {
     let w = model.width / 2.0;
     let h = model.height;
-    
+
     // Create a billboard quad (always faces camera)
     // We'll generate 4 vertices for a quad
     let vertices = vec![
@@ -270,43 +281,99 @@ pub fn generate_billboard_mesh(
 }
 
 /// Generate a simple box mesh for an entity (used for mobs with basic models).
-pub fn generate_box_mesh(
-    entity: &Entity,
-    model: &EntityModel,
-) -> (Vec<EntityVertex>, Vec<u32>) {
+pub fn generate_box_mesh(entity: &Entity, model: &EntityModel) -> (Vec<EntityVertex>, Vec<u32>) {
     let w = model.width / 2.0;
     let h = model.height;
     let d = model.width / 2.0; // Assume cubic for simplicity
 
     let layer = model.texture_layer;
-    
+
     // 8 vertices of a box
     let vertices = vec![
         // Bottom face (y=0)
-        EntityVertex::new(-(w * 16.0) as i32, 0, -(d * 16.0) as i32, 0, 0, layer, 0xFFFFFFFF), // 0
-        EntityVertex::new((w * 16.0) as i32, 0, -(d * 16.0) as i32, 1, 0, layer, 0xFFFFFFFF),  // 1
-        EntityVertex::new((w * 16.0) as i32, 0, (d * 16.0) as i32, 1, 1, layer, 0xFFFFFFFF),   // 2
-        EntityVertex::new(-(w * 16.0) as i32, 0, (d * 16.0) as i32, 0, 1, layer, 0xFFFFFFFF),  // 3
+        EntityVertex::new(
+            -(w * 16.0) as i32,
+            0,
+            -(d * 16.0) as i32,
+            0,
+            0,
+            layer,
+            0xFFFFFFFF,
+        ), // 0
+        EntityVertex::new(
+            (w * 16.0) as i32,
+            0,
+            -(d * 16.0) as i32,
+            1,
+            0,
+            layer,
+            0xFFFFFFFF,
+        ), // 1
+        EntityVertex::new(
+            (w * 16.0) as i32,
+            0,
+            (d * 16.0) as i32,
+            1,
+            1,
+            layer,
+            0xFFFFFFFF,
+        ), // 2
+        EntityVertex::new(
+            -(w * 16.0) as i32,
+            0,
+            (d * 16.0) as i32,
+            0,
+            1,
+            layer,
+            0xFFFFFFFF,
+        ), // 3
         // Top face (y=h)
-        EntityVertex::new(-(w * 16.0) as i32, (h * 16.0) as i32, -(d * 16.0) as i32, 0, 0, layer, 0xFFFFFFFF), // 4
-        EntityVertex::new((w * 16.0) as i32, (h * 16.0) as i32, -(d * 16.0) as i32, 1, 0, layer, 0xFFFFFFFF),  // 5
-        EntityVertex::new((w * 16.0) as i32, (h * 16.0) as i32, (d * 16.0) as i32, 1, 1, layer, 0xFFFFFFFF),   // 6
-        EntityVertex::new(-(w * 16.0) as i32, (h * 16.0) as i32, (d * 16.0) as i32, 0, 1, layer, 0xFFFFFFFF),  // 7
+        EntityVertex::new(
+            -(w * 16.0) as i32,
+            (h * 16.0) as i32,
+            -(d * 16.0) as i32,
+            0,
+            0,
+            layer,
+            0xFFFFFFFF,
+        ), // 4
+        EntityVertex::new(
+            (w * 16.0) as i32,
+            (h * 16.0) as i32,
+            -(d * 16.0) as i32,
+            1,
+            0,
+            layer,
+            0xFFFFFFFF,
+        ), // 5
+        EntityVertex::new(
+            (w * 16.0) as i32,
+            (h * 16.0) as i32,
+            (d * 16.0) as i32,
+            1,
+            1,
+            layer,
+            0xFFFFFFFF,
+        ), // 6
+        EntityVertex::new(
+            -(w * 16.0) as i32,
+            (h * 16.0) as i32,
+            (d * 16.0) as i32,
+            0,
+            1,
+            layer,
+            0xFFFFFFFF,
+        ), // 7
     ];
 
     // 12 triangles (6 faces * 2 triangles each)
     let indices = vec![
         // Bottom
-        0, 2, 1, 2, 0, 3,
-        // Top
-        4, 5, 6, 6, 7, 4,
-        // Front (z = -d)
-        0, 1, 5, 5, 4, 0,
-        // Back (z = d)
-        2, 3, 7, 7, 6, 2,
-        // Left (x = -w)
-        3, 0, 4, 4, 7, 3,
-        // Right (x = w)
+        0, 2, 1, 2, 0, 3, // Top
+        4, 5, 6, 6, 7, 4, // Front (z = -d)
+        0, 1, 5, 5, 4, 0, // Back (z = d)
+        2, 3, 7, 7, 6, 2, // Left (x = -w)
+        3, 0, 4, 4, 7, 3, // Right (x = w)
         1, 2, 6, 6, 5, 1,
     ];
 
@@ -319,17 +386,21 @@ pub fn create_entity_mesh_buffers(
     vertices: &[EntityVertex],
     indices: &[u32],
 ) -> EntityMeshBuffers {
-    let vertex_buffer = Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("entity vertex buffer"),
-        contents: bytemuck::cast_slice(vertices),
-        usage: BufferUsages::VERTEX,
-    }));
+    let vertex_buffer = Arc::new(
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("entity vertex buffer"),
+            contents: bytemuck::cast_slice(vertices),
+            usage: BufferUsages::VERTEX,
+        }),
+    );
 
-    let index_buffer = Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("entity index buffer"),
-        contents: bytemuck::cast_slice(indices),
-        usage: BufferUsages::INDEX,
-    }));
+    let index_buffer = Arc::new(
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("entity index buffer"),
+            contents: bytemuck::cast_slice(indices),
+            usage: BufferUsages::INDEX,
+        }),
+    );
 
     EntityMeshBuffers {
         vertices: vertex_buffer,

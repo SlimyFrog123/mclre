@@ -3741,6 +3741,7 @@ name = "mclre-sim"
 version = "0.1.0"
 dependencies = [
  "bevy_ecs",
+ "fastnbt",
  "mclre-core",
  "mclre-identity",
  "mclre-protocol",
@@ -3777,6 +3778,7 @@ dependencies = [
  "fastnbt",
  "flate2",
  "mclre-core",
+ "parking_lot",
  "proptest",
  "tempfile",
  "thiserror 2.0.21",

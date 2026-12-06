@@ -16,16 +16,19 @@ pub mod texture_atlas;
 pub mod ui_pipeline;
 pub mod view;
 
-pub use entity_mesh::{EntityMeshBuffers, EntityModel, EntityVertex, GpuEntity, create_entity_mesh_buffers, generate_billboard_mesh, generate_box_mesh};
-pub use mob_model::{
-    Animation, AnimationController, AnimationFrame, AnimationState, Bone, MeshData, ModelVertex, MobModel, MobModelRegistry, TextureRegion,
-    create_mob_gpu_entity, generate_mob_mesh,
+pub use entity_mesh::{
+    EntityMeshBuffers, EntityModel, EntityVertex, GpuEntity, create_entity_mesh_buffers,
+    generate_billboard_mesh, generate_box_mesh,
 };
-pub use mclre_sim::entity::Entity;
 pub use entity_pipeline::{EntityPipeline, EntityUniform, PipelineError as EntityPipelineError};
 pub use frame::{FrameGraph, FrameGraphError, RenderContext};
 pub use glyphon_text::{
     GlyphonColor, GlyphonFamily, GlyphonTextBuffer, GlyphonTextError, GlyphonTextRenderer,
+};
+pub use mclre_sim::entity::Entity;
+pub use mob_model::{
+    Animation, AnimationController, AnimationFrame, AnimationState, Bone, MeshData, MobModel,
+    MobModelRegistry, ModelVertex, TextureRegion, create_mob_gpu_entity, generate_mob_mesh,
 };
 pub use pipeline::{ChunkPipeline, PipelineError};
 pub use resources::{GpuChunkSection, MeshBuffers};
@@ -428,7 +431,11 @@ impl Renderer {
     }
 
     /// Renders a frame with the given view and chunk sections (no entities).
-    pub fn render_simple(&mut self, view: &View, chunks: &[GpuChunkSection]) -> Result<(), RendererError> {
+    pub fn render_simple(
+        &mut self,
+        view: &View,
+        chunks: &[GpuChunkSection],
+    ) -> Result<(), RendererError> {
         self.render(view, chunks, &[])
     }
 
@@ -558,12 +565,10 @@ impl Renderer {
                 if !entities.is_empty() {
                     // Extract device before mutable borrow (clone the Arc directly)
                     let device = self.device.clone();
-                    
+
                     // Update entity pipeline resource bind group with actual texture atlas
-                    self.entity_pipeline.update_resource_bind_group(
-                        &device,
-                        &self.texture_atlas,
-                    );
+                    self.entity_pipeline
+                        .update_resource_bind_group(&device, &self.texture_atlas);
 
                     // Update entity pipeline uniform with view-projection matrix
                     let view_uniform = ViewUniform::from(view);

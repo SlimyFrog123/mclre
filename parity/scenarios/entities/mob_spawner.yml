@@ -1,0 +1,428 @@
+# Parity test: Mob Spawner (BaseMobSpawner / MobSpawnerTileEntity)
+# [REF: BaseMobSpawner.cpp] - Spawner tick logic
+# [REF: BaseMobSpawner.h] - Spawner constants
+# [REF: MobSpawnerTileEntity.cpp] - NBT persistence
+
+scenario: "mob_spawner_nbt_roundtrip"
+description: "Spawner NBT serialization preserves all fields"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [10, 64, 20]
+    entity_id: "minecraft:pig"
+    spawn_delay: 20
+    min_spawn_delay: 200
+    max_spawn_delay: 800
+    spawn_count: 4
+    max_nearby_entities: 6
+    required_player_range: 16
+    spawn_range: 4
+    spawn_potentials:
+      - weight: 10
+        entity_type: "minecraft:zombie"
+        nbt_data: {}
+      - weight: 1
+        entity_type: "minecraft:creeper"
+        nbt_data: {}
+
+action:
+  type: "serialize_deserialize"
+
+expected:
+  pos: [10, 64, 20]
+  entity_id: "minecraft:pig"
+  spawn_delay: 20
+  min_spawn_delay: 200
+  max_spawn_delay: 800
+  spawn_count: 4
+  max_nearby_entities: 6
+  required_player_range: 16
+  spawn_range: 4
+  spawn_potentials_count: 2
+  spawn_potentials:
+    - weight: 10
+      entity_type: "minecraft:zombie"
+    - weight: 1
+      entity_type: "minecraft:creeper"
+
+---
+scenario: "mob_spawner_nbt_defaults"
+description: "Missing optional NBT fields use correct defaults"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  nbt_input:
+    x: 10
+    y: 64
+    z: 20
+    id: "minecraft:mob_spawner"
+
+action:
+  type: "deserialize"
+
+expected:
+  pos: [10, 64, 20]
+  spawn_delay: 20
+  entity_id: "minecraft:pig"
+  min_spawn_delay: 200
+  max_spawn_delay: 800
+  spawn_count: 4
+  max_nearby_entities: 6
+  required_player_range: 16
+  spawn_range: 4
+
+---
+scenario: "mob_spawner_activation_range"
+description: "Spawner activates when player within 16 blocks"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [100, 64, 100]
+    entity_id: "minecraft:pig"
+    spawn_delay: 0
+    spawn_count: 1
+    spawn_range: 4
+    required_player_range: 16
+  player:
+    position: [110.0, 64.0, 110.0]  # ~14.14 blocks away
+  world:
+    blocks:
+      - pos: [100, 63, 100]
+        block: "minecraft:grass_block"
+
+action:
+  type: "tick"
+  ticks: 1
+
+expected:
+  # Spawner should attempt spawn (player within 16 blocks)
+  spawn_attempted: true
+
+---
+scenario: "mob_spawner_player_outside_range"
+description: "Spawner does not activate when player beyond 16 blocks"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [100, 64, 100]
+    entity_id: "minecraft:pig"
+    spawn_delay: 0
+    spawn_count: 1
+    spawn_range: 4
+    required_player_range: 16
+  player:
+    position: [200.0, 64.0, 200.0]  # ~141 blocks away
+  world:
+    blocks:
+      - pos: [100, 63, 100]
+        block: "minecraft:grass_block"
+
+action:
+  type: "tick"
+  ticks: 1
+
+expected:
+  spawn_attempted: false
+  entities_spawned: 0
+
+---
+scenario: "mob_spawner_delay_countdown"
+description: "Spawn delay counts down each tick"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [0, 64, 0]
+    entity_id: "minecraft:pig"
+    spawn_delay: 5
+    min_spawn_delay: 200
+    max_spawn_delay: 200
+    spawn_count: 1
+    spawn_range: 4
+    required_player_range: 16
+  player:
+    position: [5.0, 64.0, 5.0]
+
+action:
+  type: "tick"
+  ticks: 5
+
+expected:
+  spawn_delay: 0
+
+---
+scenario: "mob_spawner_delay_reset_after_spawn"
+description: "After spawning, delay resets to random value in [min, max]"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [0, 64, 0]
+    entity_id: "minecraft:pig"
+    spawn_delay: 0
+    min_spawn_delay: 200
+    max_spawn_delay: 200  # Fixed for test
+    spawn_count: 1
+    spawn_range: 4
+    required_player_range: 16
+  player:
+    position: [5.0, 64.0, 5.0]
+  world:
+    blocks:
+      - pos: [0, 63, 0]
+        block: "minecraft:grass_block"
+
+action:
+  type: "tick"
+  ticks: 1
+
+expected:
+  # After spawn, delay should reset to 200 (min=max for test)
+  spawn_delay: 200
+
+---
+scenario: "mob_spawner_spawn_count"
+description: "Spawner attempts to spawn up to spawn_count entities per activation"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [0, 64, 0]
+    entity_id: "minecraft:pig"
+    spawn_delay: 0
+    spawn_count: 4
+    spawn_range: 4
+    required_player_range: 16
+  player:
+    position: [5.0, 64.0, 5.0]
+  world:
+    # Large flat area for spawning
+    blocks:
+      - pos: [0, 63, 0]
+        block: "minecraft:grass_block"
+      - pos: [1, 63, 0]
+        block: "minecraft:grass_block"
+      - pos: [-1, 63, 0]
+        block: "minecraft:grass_block"
+      - pos: [0, 63, 1]
+        block: "minecraft:grass_block"
+      - pos: [0, 63, -1]
+        block: "minecraft:grass_block"
+
+action:
+  type: "tick"
+  ticks: 1
+
+expected:
+  # Should attempt up to 4 spawns (actual depends on valid positions found)
+  max_entities_spawned: 4
+
+---
+scenario: "mob_spawner_nearby_entity_limit"
+description: "Spawner respects max_nearby_entities limit"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [0, 64, 0]
+    entity_id: "minecraft:pig"
+    spawn_delay: 0
+    spawn_count: 4
+    spawn_range: 4
+    required_player_range: 16
+    max_nearby_entities: 2
+  player:
+    position: [5.0, 64.0, 5.0]
+  world:
+    blocks:
+      - pos: [0, 63, 0]
+        block: "minecraft:grass_block"
+    # Pre-spawn 3 pigs near spawner (exceeds limit of 2)
+    entities:
+      - type: "minecraft:pig"
+        pos: [1.0, 64.0, 1.0]
+      - type: "minecraft:pig"
+        pos: [2.0, 64.0, 2.0]
+      - type: "minecraft:pig"
+        pos: [3.0, 64.0, 3.0]
+
+action:
+  type: "tick"
+  ticks: 1
+
+expected:
+  # Should not spawn because 3 nearby > max_nearby_entities (2)
+  entities_spawned: 0
+  spawn_delay_reset: true  # Delay should reset
+
+---
+scenario: "mob_spawner_weighted_potentials"
+description: "Spawner selects from SpawnPotentials weighted by Weight"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [0, 64, 0]
+    spawn_delay: 0
+    min_spawn_delay: 200
+    max_spawn_delay: 200
+    spawn_count: 1
+    spawn_range: 4
+    required_player_range: 16
+    spawn_potentials:
+      - weight: 10
+        entity_type: "minecraft:zombie"
+        nbt_data: {}
+      - weight: 1
+        entity_type: "minecraft:creeper"
+        nbt_data: {}
+  player:
+    position: [5.0, 64.0, 5.0]
+  world:
+    blocks:
+      - pos: [0, 63, 0]
+        block: "minecraft:grass_block"
+
+action:
+  type: "tick"
+  ticks: 100  # Multiple spawns to test distribution
+
+expected:
+  # Zombie should be selected ~10x more often than creeper
+  # (exact distribution tested statistically)
+  allowed_entities:
+    - "minecraft:zombie"
+    - "minecraft:creeper"
+  zombie_should_dominate: true
+
+---
+scenario: "mob_spawner_custom_spawndata_nbt"
+description: "Spawner preserves custom NBT in SpawnData/SpawnPotentials"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [0, 64, 0]
+    spawn_delay: 0
+    min_spawn_delay: 200
+    max_spawn_delay: 200
+    spawn_count: 1
+    spawn_range: 4
+    required_player_range: 16
+    spawn_potentials:
+      - weight: 5
+        entity_type: "minecraft:enderman"
+        nbt_data:
+          CustomName: "Test"
+  player:
+    position: [5.0, 64.0, 5.0]
+  world:
+    blocks:
+      - pos: [0, 63, 0]
+        block: "minecraft:grass_block"
+
+action:
+  type: "tick"
+  ticks: 1
+
+expected:
+  # Spawned enderman should have CustomName="Test"
+  spawned_entity_nbt:
+    CustomName: "Test"
+
+---
+scenario: "mob_spawner_malformed_nbt_graceful"
+description: "Malformed NBT uses defaults without panicking"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  nbt_input:
+    x: "not_an_int"
+    y: 64
+    z: 20
+    Delay: "not_a_short"
+    EntityId: 123  # Should be string
+
+action:
+  type: "deserialize"
+
+expected:
+  # Should not panic, use defaults for invalid fields
+  pos: [0, 64, 20]  # x defaulted to 0
+  spawn_delay: 20
+  entity_id: "minecraft:pig"
+
+---
+scenario: "mob_spawner_deterministic_same_seed"
+description: "Same seed produces deterministic spawner behavior"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [0, 64, 0]
+    entity_id: "minecraft:pig"
+    spawn_delay: 0
+    min_spawn_delay: 200
+    max_spawn_delay: 200
+    spawn_count: 1
+    spawn_range: 4
+    required_player_range: 16
+  player:
+    position: [5.0, 64.0, 5.0]
+  world:
+    seed: 42
+    blocks:
+      - pos: [0, 63, 0]
+        block: "minecraft:grass_block"
+
+action:
+  type: "tick"
+  ticks: 10
+
+expected:
+  # Run twice with same seed - identical results
+  deterministic: true
+
+---
+scenario: "mob_spawner_spin_animation"
+description: "Spawner increments spin field for client animation"
+profile: "lce:141217"
+category: "entities"
+
+setup:
+  spawner:
+    pos: [0, 64, 0]
+    entity_id: "minecraft:pig"
+    spawn_delay: 0
+    spawn_count: 1
+    spawn_range: 4
+    required_player_range: 16
+  player:
+    position: [5.0, 64.0, 5.0]
+  world:
+    blocks:
+      - pos: [0, 63, 0]
+        block: "minecraft:grass_block"
+
+action:
+  type: "tick"
+  ticks: 1
+
+expected:
+  # spin should be > 0 after successful spawn
+  spin_incremented: true
