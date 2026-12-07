@@ -23,8 +23,11 @@ pub fn tick_all(world: &mut crate::SimWorld) -> Result<(), crate::SimError> {
     // Block breaking/updates
     crate::gameplay::block_breaking::tick(world)?;
 
-    // Health/hunger
-    crate::gameplay::health_hunger::tick(world)?;
+    // Health/hunger - handle player deaths
+    let dead_players = crate::gameplay::health_hunger::tick(world)?;
+    for identity in dead_players {
+        world.remove_player(&identity);
+    }
 
     // XP
     crate::gameplay::xp::tick(world)?;

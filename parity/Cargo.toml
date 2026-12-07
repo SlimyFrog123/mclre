@@ -6,6 +6,9 @@ description = "MCLRE parity test runner"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/SlimyFrog123/mclre"
 
+[lints]
+workspace = true
+
 [dependencies]
 mclre-core = { path = "../crates/core" }
 mclre-profiles = { path = "../crates/profiles" }

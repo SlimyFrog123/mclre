@@ -1,7 +1,7 @@
 //! Health, hunger, saturation, exhaustion, and regeneration system for MCLRE baseline profile (LCE TU19).
 
 use crate::gameplay::inventory::{ArmorSlot, PlayerInventory};
-use crate::{SimError, SimPlayer, SimWorld};
+use crate::{PlayerIdentity, SimError, SimPlayer, SimWorld};
 use mclre_core::GameRandom;
 
 /// Health and hunger constants matching LCE baseline (TU19).
@@ -348,15 +348,17 @@ pub fn add_exhaustion(player: &mut SimPlayer, amount: f32) {
 }
 
 /// Tick the health/hunger/exhaustion system for all players.
-pub fn tick(world: &mut crate::SimWorld) -> Result<(), crate::SimError> {
+/// Returns a list of player identities that died this tick.
+pub fn tick(world: &mut crate::SimWorld) -> Result<Vec<PlayerIdentity>, SimError> {
     // Get RNG directly from the field to avoid borrow conflicts with ecs_world
     let mut rng = &mut world.rng;
     let mut query = world.ecs_world.query::<&mut SimPlayer>();
+    let mut dead_players = Vec::new();
 
     for mut player in query.iter_mut(&mut world.ecs_world) {
         let mut died = false;
-        died |= apply_environmental_damage(&mut player, &mut rng);
-        died |= apply_status_effects(&mut player, &mut rng);
+        died |= apply_environmental_damage(&mut player, rng);
+        died |= apply_status_effects(&mut player, rng);
 
         // Handle natural regeneration
         if can_regenerate(&player) && player.food_saturation > 0.0 {
@@ -382,7 +384,7 @@ pub fn tick(world: &mut crate::SimWorld) -> Result<(), crate::SimError> {
                 &mut player,
                 constants::STARVATION_DAMAGE_RATE,
                 DamageType::Starvation,
-                &mut rng,
+                rng,
             );
         }
 
@@ -428,9 +430,14 @@ pub fn tick(world: &mut crate::SimWorld) -> Result<(), crate::SimError> {
         if let Some(ref mut ex) = player.exhaustion {
             ex.level = ex.level.max(0.0);
         }
+
+        // Track if player died this tick
+        if died || player.health <= 0.0 {
+            dead_players.push(player.identity.clone());
+        }
     }
 
-    Ok(())
+    Ok(dead_players)
 }
 
 /// Damage types for different damage calculations.

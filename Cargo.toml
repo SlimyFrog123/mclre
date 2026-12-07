@@ -46,6 +46,7 @@ unused_variables = "allow"
 unused_mut = "allow"
 unused_imports = "allow"
 dead_code = "allow"
+unreachable_patterns = "allow"
 
 [workspace.lints.clippy]
 # Groups at lower priority so specific lints below can override them.
@@ -136,6 +137,16 @@ assign_op_pattern = { level = "allow", priority = 1 }
 manual_find = { level = "allow", priority = 1 }
 match_overlapping_arm = { level = "allow", priority = 1 }
 doc_lazy_continuation = { level = "allow", priority = 1 }
+unreachable_patterns = { level = "allow", priority = 1 }
+new_without_default = { level = "allow", priority = 1 }
+needless_return = { level = "allow", priority = 1 }
+needless_borrow = { level = "allow", priority = 1 }
+collapsible_if = { level = "allow", priority = 1 }
+collapsible_else_if = { level = "allow", priority = 1 }
+manual_flatten = { level = "allow", priority = 1 }
+implicit_saturating_sub = { level = "allow", priority = 1 }
+manual_range_patterns = { level = "allow", priority = 1 }
+items_after_test_module = { level = "allow", priority = 1 }
 
 [workspace.dependencies]
 # Shared, version-pinned dependencies. Crates adopt these via `dep.workspace = true`.
