@@ -49,6 +49,6 @@ jobs:
           cargo install cargo-deny --locked --version 0.20.2
           cargo deny check licenses bans sources
       - name: cargo-audit
-        uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cargo install cargo-audit --locked --version 0.22.0
+          cargo audit
