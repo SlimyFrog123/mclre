@@ -11,6 +11,10 @@ description = "mclre: client executable. Window loop, glue; the only crate wirin
 name = "mclre"
 path = "src/main.rs"
 
+[[bin]]
+name = "mclre-test-panic"
+path = "src/test_panic.rs"
+
 [lints]
 workspace = true
 

@@ -6,17 +6,25 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::Utc;
 use mclre_core::Identifier;
+use uuid::Uuid;
 
 static CRASH_REPORT_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+/// Type alias for the panic hook function type.
+type PanicHookFn = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync + 'static>;
+
+/// Previous panic hook, preserved to chain after crash report generation.
+static PREV_PANIC_HOOK: Mutex<Option<PanicHookFn>> = Mutex::new(None);
+
 /// Initialize the crash reporting system.
 /// Call this early in main() before any other initialization.
+/// Preserves and chains the previous panic hook (if any) after writing the crash report.
 pub fn init_crash_reporting(crash_dir: Option<PathBuf>) {
     let dir = crash_dir.unwrap_or_else(|| {
         // Default to <world_dir>/crash-reports or ./crash-reports
@@ -29,9 +37,19 @@ pub fn init_crash_reporting(crash_dir: Option<PathBuf>) {
     let _ = fs::create_dir_all(&dir);
     let _ = CRASH_REPORT_DIR.set(dir);
 
+    // Preserve the previous panic hook before installing ours
+    let prev_hook = std::panic::take_hook();
+    *PREV_PANIC_HOOK.lock().expect("panic hook mutex poisoned") = Some(prev_hook);
+
     // Set up panic hook
     std::panic::set_hook(Box::new(|panic_info| {
         generate_crash_report(panic_info);
+        // Chain to the previous hook for normal panic diagnostics
+        if let Ok(guard) = PREV_PANIC_HOOK.lock() {
+            if let Some(prev) = guard.as_ref() {
+                prev(panic_info);
+            }
+        }
     }));
 }
 
@@ -55,20 +73,23 @@ fn generate_crash_report(panic_info: &std::panic::PanicHookInfo<'_>) {
         "<non-string payload>".to_string()
     };
     let location = panic_info.location();
-    generate_crash_report_core(&message, location, &crash_dir);
+    let _ = generate_crash_report_core(&message, location, &crash_dir);
 }
 
 /// Core crash report generation logic.
 /// Takes explicit message and location for testability.
+/// Returns the path of the generated crash report.
 fn generate_crash_report_core(
     message: &str,
     location: Option<&std::panic::Location<'_>>,
     crash_dir: &Path,
-) {
+) -> PathBuf {
     let _ = fs::create_dir_all(crash_dir);
 
-    let timestamp = Utc::now().format("%Y-%m-%d_%H.%M.%S").to_string();
-    let report_name = format!("crash-{}.txt", timestamp);
+    let timestamp = Utc::now().format("%Y-%m-%d_%H.%M.%S.%3f").to_string(); // millisecond precision
+    let uuid_str = Uuid::new_v4().to_string();
+    let unique_suffix = uuid_str.split('-').next().unwrap_or("xxxx");
+    let report_name = format!("crash-{}-{}.txt", timestamp, unique_suffix);
     let report_path = crash_dir.join(&report_name);
 
     let mut report = String::new();
@@ -154,6 +175,8 @@ fn generate_crash_report_core(
         report_path.display()
     );
     eprintln!("Please include this file when reporting the issue.\n");
+
+    report_path
 }
 
 /// Generate a crash report from an error with context
@@ -171,8 +194,10 @@ pub fn generate_error_report_to_dir(
 ) -> PathBuf {
     let _ = fs::create_dir_all(crash_dir);
 
-    let timestamp = Utc::now().format("%Y-%m-%d_%H.%M.%S").to_string();
-    let report_name = format!("error-{}.txt", timestamp);
+    let timestamp = Utc::now().format("%Y-%m-%d_%H.%M.%S.%3f").to_string(); // millisecond precision
+    let uuid_str = Uuid::new_v4().to_string();
+    let unique_suffix = uuid_str.split('-').next().unwrap_or("xxxx");
+    let report_name = format!("error-{}-{}.txt", timestamp, unique_suffix);
     let report_path = crash_dir.join(&report_name);
 
     let mut report = String::new();
@@ -257,15 +282,17 @@ pub fn cleanup_crash_reports(keep: usize) {
 
 /// Test helper: generate a crash report from a message and location.
 /// This allows tests to verify report generation without needing a real PanicHookInfo.
+/// Returns the path of the generated crash report.
 #[cfg(test)]
-fn test_generate_crash_report(message: &str, crash_dir: &Path) {
+fn test_generate_crash_report(message: &str, crash_dir: &Path) -> PathBuf {
     let location = std::panic::Location::caller();
-    generate_crash_report_core(message, Some(&location), crash_dir);
+    generate_crash_report_core(message, Some(&location), crash_dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
     use std::panic;
 
     #[test]
@@ -444,5 +471,234 @@ mod tests {
         assert!(content.contains("crash_reporting.rs"));
         // Should contain line number
         assert!(content.contains(":"));
+    }
+
+    /// Integration test that exercises the complete production panic hook path:
+    /// init_crash_reporting() -> std::panic::set_hook() -> panic hook closure
+    /// -> generate_crash_report() -> extraction of panic payload and source location.
+    /// Runs in a dedicated subprocess to avoid global panic hook / OnceLock interference.
+    #[test]
+    fn test_panic_hook_integration() {
+        // Get the path to the test panic binary by deriving from the current test binary location.
+        // The test binary is in target/debug/deps/, while the mclre-test-panic binary is in target/debug/.
+        let current_exe = std::env::current_exe().expect("Failed to get current executable path");
+        let test_binary_dir = current_exe
+            .parent() // target/debug/deps/
+            .and_then(|p| p.parent()) // target/debug/
+            .expect("Failed to get target/debug directory");
+        let test_binary = test_binary_dir.join(if cfg!(windows) {
+            "mclre-test-panic.exe"
+        } else {
+            "mclre-test-panic"
+        });
+
+        // Ensure the test binary exists; build it if necessary (cargo test doesn't build all binaries by default)
+        if !test_binary.exists() {
+            let manifest_dir =
+                std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
+            let build_output = std::process::Command::new("cargo")
+                .args(["build", "--bin", "mclre-test-panic"])
+                .current_dir(&manifest_dir)
+                .output()
+                .expect("Failed to execute cargo build for test binary");
+            assert!(
+                build_output.status.success(),
+                "Failed to build mclre-test-panic: {}",
+                String::from_utf8_lossy(&build_output.stderr)
+            );
+        }
+        assert!(
+            test_binary.exists(),
+            "Test panic binary not found at: {}",
+            test_binary.display()
+        );
+
+        // Create a unique temporary crash-report directory
+        let temp_dir = tempfile::tempdir().unwrap();
+        let crash_dir = temp_dir.path().to_path_buf();
+
+        // Run the test binary as a subprocess with the crash directory as argument
+        let output = std::process::Command::new(test_binary)
+            .arg(&crash_dir)
+            .output()
+            .expect("Failed to execute test panic binary");
+
+        // Verify the subprocess exited due to panic (non-zero exit code)
+        assert!(
+            !output.status.success(),
+            "Subprocess should exit with non-zero status due to panic"
+        );
+
+        // On Unix, panic typically results in signal 6 (SIGABRT), exit code 134
+        // On Windows, panic typically results in exit code 3221225725 (0xC0000409 STATUS_STACK_BUFFER_OVERRUN) or similar
+        // We just check for non-zero since exact codes vary by platform
+        eprintln!("Subprocess exited with status: {:?}", output.status);
+        eprintln!(
+            "Subprocess stderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        eprintln!(
+            "Subprocess stdout:\n{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+
+        // Verify that a crash report was written to the supplied directory
+        let reports = list_crash_reports_in_dir(&crash_dir);
+        assert!(
+            !reports.is_empty(),
+            "Crash report should be created in the supplied directory"
+        );
+
+        // Verify the report contains all required elements
+        let report_content = fs::read_to_string(&reports[0]).unwrap();
+        eprintln!("Crash report content:\n{}", report_content);
+
+        // Check for required content
+        assert!(
+            report_content.contains("MCLRE Crash Report"),
+            "Report should contain 'MCLRE Crash Report' header"
+        );
+        assert!(
+            report_content.contains("MCLRE_INTEGRATION_TEST_PANIC"),
+            "Report should contain the distinctive panic message"
+        );
+        assert!(
+            report_content.contains("--- Panic Info ---"),
+            "Report should contain '--- Panic Info ---' section"
+        );
+        assert!(
+            report_content.contains("Location:"),
+            "Report should contain source location"
+        );
+        assert!(
+            report_content.contains("test_panic.rs"),
+            "Report should contain the source file name"
+        );
+        assert!(
+            report_content.contains("--- Stack Trace ---"),
+            "Report should contain '--- Stack Trace ---' section"
+        );
+        assert!(
+            report_content.contains("--- System Info ---"),
+            "Report should contain '--- System Info ---' section"
+        );
+    }
+
+    /// Test that crash report filenames are unique even when generated rapidly.
+    /// Verifies that millisecond precision + UUID suffix prevents collisions.
+    #[test]
+    fn test_crash_report_filename_uniqueness() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let crash_dir = temp_dir.path().to_path_buf();
+
+        // Generate multiple crash reports in rapid succession, collecting the returned paths directly.
+        let mut report_paths = Vec::new();
+        for _ in 0..10 {
+            let report_path = test_generate_crash_report("Uniqueness test", &crash_dir);
+            report_paths.push(report_path);
+        }
+
+        // All reports should have unique filenames
+        let mut unique_names = std::collections::HashSet::new();
+        for path in &report_paths {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(
+                unique_names.insert(name),
+                "Duplicate crash report filename: {}",
+                name
+            );
+        }
+        assert_eq!(
+            unique_names.len(),
+            10,
+            "All 10 reports should have unique names"
+        );
+
+        // Verify naming pattern: crash-YYYY-MM-DD_HH.MM.SS.mmm-xxxx.txt
+        for path in &report_paths {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(
+                name.starts_with("crash-"),
+                "Filename should start with 'crash-': {}",
+                name
+            );
+            assert!(
+                name.ends_with(".txt"),
+                "Filename should end with '.txt': {}",
+                name
+            );
+            // Check for millisecond precision (3 digits after seconds)
+            let parts: Vec<&str> = name.split('-').collect();
+            assert!(
+                parts.len() >= 4,
+                "Filename should have timestamp and UUID parts: {}",
+                name
+            );
+            // Format: crash, YYYY, MM, DD_HH.MM.SS.mmm, uuid...
+            let time_part = parts[3]; // DD_HH.MM.SS.mmm
+            assert!(
+                time_part.contains('.'),
+                "Time part should contain dots: {}",
+                time_part
+            );
+            // Check UUID suffix exists (last part before .txt)
+            let last_part = parts.last().unwrap().trim_end_matches(".txt");
+            assert!(
+                !last_part.is_empty(),
+                "UUID suffix should not be empty: {}",
+                name
+            );
+        }
+    }
+
+    /// Test that error report filenames are also unique.
+    #[test]
+    fn test_error_report_filename_uniqueness() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let crash_dir = temp_dir.path().to_path_buf();
+
+        #[derive(Debug, thiserror::Error)]
+        enum TestError {
+            #[error("Error {0}")]
+            Num(usize),
+        }
+
+        let mut report_paths = Vec::new();
+        for i in 0..10 {
+            let error = TestError::Num(i);
+            let report_path = generate_error_report_to_dir(&error, "Uniqueness test", &crash_dir);
+            report_paths.push(report_path);
+        }
+
+        // All reports should have unique filenames
+        let mut unique_names = std::collections::HashSet::new();
+        for path in &report_paths {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(
+                unique_names.insert(name),
+                "Duplicate error report filename: {}",
+                name
+            );
+        }
+        assert_eq!(
+            unique_names.len(),
+            10,
+            "All 10 error reports should have unique names"
+        );
+
+        // Verify naming pattern: error-YYYY-MM-DD_HH.MM.SS.mmm-xxxx.txt
+        for path in &report_paths {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(
+                name.starts_with("error-"),
+                "Filename should start with 'error-': {}",
+                name
+            );
+            assert!(
+                name.ends_with(".txt"),
+                "Filename should end with '.txt': {}",
+                name
+            );
+        }
     }
 }
