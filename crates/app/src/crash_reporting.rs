@@ -7,7 +7,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::Utc;
 use mclre_core::Identifier;
@@ -45,12 +46,25 @@ fn get_crash_dir() -> PathBuf {
 /// Generate a crash report from panic info to the configured crash directory
 fn generate_crash_report(panic_info: &std::panic::PanicHookInfo<'_>) {
     let crash_dir = get_crash_dir();
-    generate_crash_report_to_dir(panic_info, &crash_dir);
+    // Extract message and location from panic info
+    let message = if let Some(payload) = panic_info.payload().downcast_ref::<&str>() {
+        payload.to_string()
+    } else if let Some(payload) = panic_info.payload().downcast_ref::<String>() {
+        payload.clone()
+    } else {
+        "<non-string payload>".to_string()
+    };
+    let location = panic_info.location();
+    generate_crash_report_core(&message, location, &crash_dir);
 }
 
-/// Generate a crash report from panic info to a specific directory.
-/// This is the core report generation logic, separated for testability.
-fn generate_crash_report_to_dir(panic_info: &std::panic::PanicHookInfo<'_>, crash_dir: &Path) {
+/// Core crash report generation logic.
+/// Takes explicit message and location for testability.
+fn generate_crash_report_core(
+    message: &str,
+    location: Option<&std::panic::Location<'_>>,
+    crash_dir: &Path,
+) {
     let _ = fs::create_dir_all(crash_dir);
 
     let timestamp = Utc::now().format("%Y-%m-%d_%H.%M.%S").to_string();
@@ -85,15 +99,9 @@ fn generate_crash_report_to_dir(panic_info: &std::panic::PanicHookInfo<'_>, cras
 
     // Panic Info
     report.push_str("--- Panic Info ---\n");
-    if let Some(payload) = panic_info.payload().downcast_ref::<&str>() {
-        report.push_str(&format!("Message: {}\n", payload));
-    } else if let Some(payload) = panic_info.payload().downcast_ref::<String>() {
-        report.push_str(&format!("Message: {}\n", payload));
-    } else {
-        report.push_str("Message: <non-string payload>\n");
-    }
+    report.push_str(&format!("Message: {}\n", message));
 
-    if let Some(location) = panic_info.location() {
+    if let Some(location) = location {
         report.push_str(&format!(
             "Location: {}:{}:{}\n",
             location.file(),
@@ -247,21 +255,12 @@ pub fn cleanup_crash_reports(keep: usize) {
     }
 }
 
-/// Create a panic hook info for testing purposes.
+/// Test helper: generate a crash report from a message and location.
+/// This allows tests to verify report generation without needing a real PanicHookInfo.
 #[cfg(test)]
-fn create_test_panic_info(message: &str) -> std::panic::PanicHookInfo<'static> {
-    use std::panic::Location;
-    // We need to create a PanicHookInfo. Since it's not publicly constructible,
-    // we'll use catch_unwind to capture one.
-    let payload = message.to_string();
-    let payload = Box::new(payload) as Box<dyn std::any::Any + Send + 'static>;
-
-    // Create a fake location
-    let location = Location::caller();
-
-    // We can't directly construct PanicHookInfo, so we'll use a different approach
-    // in the tests - actually trigger a panic and catch it.
-    unimplemented!("Use catch_unwind in tests instead")
+fn test_generate_crash_report(message: &str, crash_dir: &Path) {
+    let location = std::panic::Location::caller();
+    generate_crash_report_core(message, Some(&location), crash_dir);
 }
 
 #[cfg(test)]
@@ -274,20 +273,19 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let crash_dir = temp_dir.path().to_path_buf();
 
-        // Trigger a controlled panic and capture the PanicHookInfo
-        let result = panic::catch_unwind(|| {
-            panic!("Test panic for crash reporting");
-        });
+        // Generate a crash report using the test helper
+        test_generate_crash_report("Test panic for crash reporting", &crash_dir);
 
-        assert!(result.is_err());
+        // Check that crash report was created
+        let reports = list_crash_reports_in_dir(&crash_dir);
+        assert!(!reports.is_empty(), "Crash report should be created");
 
-        // Extract the panic info from the caught panic
-        let panic_info = result.err().unwrap();
-
-        // We can't directly get PanicHookInfo from catch_unwind result.
-        // Instead, we'll test by using the internal helper with a simulated panic.
-        // For this, we'll create a custom test that directly calls the internal function.
-        // But first let's test the error report generation which is simpler.
+        let report_content = fs::read_to_string(&reports[0]).unwrap();
+        assert!(report_content.contains("MCLRE Crash Report"));
+        assert!(report_content.contains("Test panic for crash reporting"));
+        assert!(report_content.contains("--- Panic Info ---"));
+        assert!(report_content.contains("--- Stack Trace ---"));
+        assert!(report_content.contains("--- System Info ---"));
     }
 
     #[test]
@@ -324,10 +322,13 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let crash_dir = temp_dir.path().to_path_buf();
 
-        // Create some test crash reports
+        // Create some test crash reports with delays to ensure mtime ordering
         fs::write(crash_dir.join("crash-2024-01-01_00.00.00.txt"), "test1").unwrap();
+        thread::sleep(Duration::from_millis(10));
         fs::write(crash_dir.join("crash-2024-01-02_00.00.00.txt"), "test2").unwrap();
+        thread::sleep(Duration::from_millis(10));
         fs::write(crash_dir.join("error-2024-01-03_00.00.00.txt"), "test3").unwrap();
+        thread::sleep(Duration::from_millis(10));
         fs::write(crash_dir.join("other.txt"), "ignored").unwrap();
 
         let reports = list_crash_reports_in_dir(&crash_dir);
@@ -367,29 +368,17 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let crash_dir = temp_dir.path().to_path_buf();
 
-        // We can't easily create a PanicHookInfo, so we test the error report path
-        // which exercises the same report generation logic.
-        // The actual panic hook integration is tested at integration level.
+        test_generate_crash_report("Test panic for crash reporting", &crash_dir);
 
-        #[derive(Debug, thiserror::Error)]
-        enum TestError {
-            #[error("Test panic: {0}")]
-            Panic(String),
-        }
+        assert!(crash_dir.exists());
 
-        let error = TestError::Panic("Test panic for crash reporting".to_string());
-        let report_path =
-            generate_error_report_to_dir(&error, "Testing crash report generation", &crash_dir);
-
-        assert!(report_path.exists());
-        let content = fs::read_to_string(&report_path).unwrap();
-        assert!(content.contains("MCLRE Error Report"));
-        assert!(content.contains("Test panic for crash reporting"));
-        assert!(report_path.starts_with(&crash_dir));
-
-        // Also test listing
         let reports = list_crash_reports_in_dir(&crash_dir);
         assert_eq!(reports.len(), 1);
+
+        let report_content = fs::read_to_string(&reports[0]).unwrap();
+        assert!(report_content.contains("MCLRE Crash Report"));
+        assert!(report_content.contains("Test panic for crash reporting"));
+        assert!(reports[0].starts_with(&crash_dir));
     }
 
     #[test]
@@ -436,5 +425,24 @@ mod tests {
                 i
             );
         }
+    }
+
+    #[test]
+    fn test_crash_report_includes_location() {
+        // Verify that crash reports include file/line/column information
+        let temp_dir = tempfile::tempdir().unwrap();
+        let crash_dir = temp_dir.path().to_path_buf();
+
+        test_generate_crash_report("Panic with location", &crash_dir);
+
+        let reports = list_crash_reports_in_dir(&crash_dir);
+        assert_eq!(reports.len(), 1);
+
+        let content = fs::read_to_string(&reports[0]).unwrap();
+        // Should contain location info (file:line:column)
+        assert!(content.contains("Location:"));
+        assert!(content.contains("crash_reporting.rs"));
+        // Should contain line number
+        assert!(content.contains(":"));
     }
 }
