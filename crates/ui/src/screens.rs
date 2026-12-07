@@ -201,12 +201,15 @@ impl BaseScreen {
         id
     }
 
-    pub fn get_widget(&self, id: WidgetId) -> Option<&Box<dyn Widget + Send + Sync>> {
-        self.widgets.get(&id)
+    pub fn get_widget(&self, id: WidgetId) -> Option<&(dyn Widget + Send + Sync + '_)> {
+        self.widgets.get(&id).map(|b| b.as_ref())
     }
 
-    pub fn get_widget_mut(&mut self, id: WidgetId) -> Option<&mut Box<dyn Widget + Send + Sync>> {
-        self.widgets.get_mut(&id)
+    pub fn get_widget_mut(&mut self, id: WidgetId) -> Option<&mut (dyn Widget + Send + Sync + '_)> {
+        match self.widgets.get_mut(&id) {
+            Some(b) => Some(b.as_mut()),
+            None => None,
+        }
     }
 
     pub fn background_color(&self) -> Color {

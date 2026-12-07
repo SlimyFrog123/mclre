@@ -65,7 +65,7 @@ fn generate_crash_report(panic_info: &std::panic::PanicHookInfo<'_>) {
         "Git Commit: {}\n",
         option_env!("GIT_COMMIT").unwrap_or("unknown")
     ));
-    report.push_str("\n");
+    report.push('\n');
 
     // System Info
     report.push_str("--- System Info ---\n");
@@ -75,7 +75,7 @@ fn generate_crash_report(panic_info: &std::panic::PanicHookInfo<'_>) {
         "Rust Version: {}\n",
         option_env!("RUSTC_VERSION").unwrap_or("unknown")
     ));
-    report.push_str("\n");
+    report.push('\n');
 
     // Panic Info
     report.push_str("--- Panic Info ---\n");
@@ -95,7 +95,7 @@ fn generate_crash_report(panic_info: &std::panic::PanicHookInfo<'_>) {
             location.column()
         ));
     }
-    report.push_str("\n");
+    report.push('\n');
 
     // Stack trace (if available)
     report.push_str("--- Stack Trace ---\n");
@@ -109,22 +109,22 @@ fn generate_crash_report(panic_info: &std::panic::PanicHookInfo<'_>) {
     {
         report.push_str("<backtrace feature not enabled>\n");
     }
-    report.push_str("\n");
+    report.push('\n');
 
     // Game State (if available)
     report.push_str("--- Game State ---\n");
     report.push_str("<game state capture not yet implemented>\n");
-    report.push_str("\n");
+    report.push('\n');
 
     // Recent Logs (if available)
     report.push_str("--- Recent Logs ---\n");
     report.push_str("<log capture not yet implemented>\n");
-    report.push_str("\n");
+    report.push('\n');
 
     // Mods loaded
     report.push_str("--- Loaded Mods ---\n");
     report.push_str("<mod list not yet implemented>\n");
-    report.push_str("\n");
+    report.push('\n');
 
     // Write report
     if let Err(e) = fs::write(&report_path, report) {
@@ -160,7 +160,7 @@ pub fn generate_error_report(error: &dyn std::error::Error, context: &str) -> Pa
     report.push_str(&format!("Time: {}\n", Utc::now().to_rfc3339()));
     report.push_str(&format!("Context: {}\n", context));
     report.push_str(&format!("Error: {}\n", error));
-    report.push_str("\n");
+    report.push('\n');
 
     // Error chain
     let mut source = error.source();

@@ -10,16 +10,22 @@ use thiserror::Error;
 /// Errors that can occur during dependency resolution
 #[derive(Debug, Error)]
 pub enum DependencyError {
+    /// Missing dependency
     #[error("Missing dependency: {0} (required by {1})")]
     MissingDependency(String, String),
+    /// Version conflict between dependencies
     #[error("Version conflict for {0}: {1}")]
     VersionConflict(String, String),
+    /// Circular dependency detected
     #[error("Circular dependency detected: {0}")]
     CircularDependency(String),
+    /// Invalid version requirement
     #[error("Invalid version requirement: {0}")]
     InvalidVersionReq(String),
+    /// Mod not found in available mods
     #[error("Mod not found: {0}")]
     ModNotFound(String),
+    /// Incompatible mod version requirement
     #[error("Incompatible mod: {0} requires MCLRE {1}")]
     IncompatibleMod(String, String),
 }

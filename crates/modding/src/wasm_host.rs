@@ -22,26 +22,37 @@ use mclre_mod_api::{
 /// Errors that can occur in the WASM host
 #[derive(Debug, Error)]
 pub enum WasmError {
+    /// Failed to create the WASM engine
     #[error("Failed to create engine: {0}")]
     Engine(String),
+    /// Failed to load the WASM module
     #[error("Failed to load module: {0}")]
     Module(String),
+    /// Failed to instantiate the WASM module
     #[error("Failed to instantiate: {0}")]
     Instantiate(String),
+    /// Function not found in the WASM module
     #[error("Function not found: {0}")]
     FunctionNotFound(String),
+    /// WASM execution failed
     #[error("Execution failed: {0}")]
     Execution(String),
+    /// Fuel (instruction limit) exhausted
     #[error("Fuel exhausted")]
     FuelExhausted,
+    /// Memory limit exceeded
     #[error("Memory limit exceeded")]
     MemoryExceeded,
+    /// Invalid export from the WASM module
     #[error("Invalid export: {0}")]
     InvalidExport(String),
+    /// Host function error
     #[error("Host function error: {0}")]
     HostFunction(String),
+    /// Invalid component in the WASM module
     #[error("Invalid component: {0}")]
     InvalidComponent(String),
+    /// Anyhow error wrapper
     #[error("Host function error: {0}")]
     Anyhow(#[from] anyhow::Error),
 }
@@ -358,10 +369,10 @@ impl WasmHost {
              results: &mut [Val]|
              -> Result<()> {
                 let data = caller.data();
-                if let Some(Val::String(key)) = params.get(0) {
+                if let Some(Val::String(key)) = params.first() {
                     if let Some(value) = data.config.get(key.as_str()) {
                         results[0] = Val::Bool(true); // some
-                        results[1] = Val::String(value.clone().into());
+                        results[1] = Val::String(value.clone());
                     } else {
                         results[0] = Val::Bool(false); // none
                     }
@@ -379,7 +390,7 @@ impl WasmHost {
              -> Result<()> {
                 let data = caller.data_mut();
                 if let (Some(Val::String(key)), Some(Val::String(value))) =
-                    (params.get(0), params.get(1))
+                    (params.first(), params.get(1))
                 {
                     data.config
                         .insert(key.as_str().to_string(), value.as_str().to_string());
@@ -434,7 +445,7 @@ impl WasmHost {
              _results: &mut [Val]|
              -> Result<()> {
                 if let (Some(Val::U8(level)), Some(Val::String(message))) =
-                    (params.get(0), params.get(1))
+                    (params.first(), params.get(1))
                 {
                     match level {
                         0 => tracing::trace!("[mod] {}", message), // Trace
@@ -443,7 +454,7 @@ impl WasmHost {
                         3 => tracing::warn!("[mod] {}", message),  // Warn
                         4 => tracing::error!("[mod] {}", message), // Error
                         _ => tracing::info!("[mod] {}", message),
-                    };
+                    }
                 }
                 Ok(())
             },
@@ -590,7 +601,7 @@ mod host_impl {
 
 /// Convert WASM values to/from Rust types
 mod wasm_conversion {
-    use super::*;
+    use super::{Result, WasmError};
     use wasmtime::Val;
 
     pub fn val_to_i32(val: &Val) -> Result<i32, WasmError> {

@@ -14,12 +14,16 @@ use crate::permissions::PermissionManager;
 /// Errors that can occur in the mod registry
 #[derive(Debug, Error)]
 pub enum ModRegistryError {
+    /// Mod not found in the registry
     #[error("Mod not found: {0}")]
     ModNotFound(String),
+    /// Mod already registered
     #[error("Mod already registered: {0}")]
     AlreadyRegistered(String),
+    /// Invalid mod ID
     #[error("Invalid mod ID: {0}")]
     InvalidId(String),
+    /// Registry is locked
     #[error("Registry locked")]
     Locked,
 }

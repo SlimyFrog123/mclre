@@ -12,22 +12,31 @@ use toml;
 /// Errors that can occur when parsing/validating a mod manifest
 #[derive(Debug, Error)]
 pub enum ModManifestError {
+    /// I/O error reading the manifest file
     #[error("Failed to read manifest file: {0}")]
     Io(#[from] std::io::Error),
+    /// TOML parsing error
     #[error("Failed to parse TOML: {0}")]
     Parse(#[from] toml::de::Error),
+    /// Missing required field in manifest
     #[error("Missing required field: {0}")]
     MissingField(String),
+    /// Invalid mod ID format
     #[error("Invalid mod ID format: {0}")]
     InvalidId(String),
+    /// Invalid version format
     #[error("Invalid version format: {0}")]
     InvalidVersion(String),
+    /// Invalid dependency specification
     #[error("Invalid dependency: {0}")]
     InvalidDependency(String),
+    /// Invalid permission specification
     #[error("Invalid permission: {0}")]
     InvalidPermission(String),
+    /// Duplicate mod ID
     #[error("Duplicate mod ID: {0}")]
     DuplicateId(String),
+    /// Missing mod directory
     #[error("Missing mod directory: {0}")]
     MissingDirectory(String),
 }

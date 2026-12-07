@@ -409,10 +409,7 @@ impl UiPipeline {
             })
         });
 
-        let font_view = self.font_atlas_view.as_ref().unwrap_or_else(|| {
-            // Same placeholder for font atlas
-            atlas_view
-        });
+        let font_view = self.font_atlas_view.as_ref().unwrap_or(atlas_view);
 
         self.texture_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("UI texture bind group"),
@@ -446,8 +443,6 @@ impl UiPipeline {
         color: u32,
         texture_index: u32,
     ) {
-        let _base_vertex = self.vertex_count as u32;
-
         let [x, y, _w, _h] = rect;
         let [u0, v0, u1, v1] = uv;
 

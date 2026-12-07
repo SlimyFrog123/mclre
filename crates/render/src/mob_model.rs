@@ -9,6 +9,12 @@ use mclre_core::{EntityType, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// A bone transform consisting of position, rotation, and scale.
+/// - Position: [f32; 3] (x, y, z)
+/// - Rotation: [f32; 4] (quaternion x, y, z, w)
+/// - Scale: [f32; 3] (x, y, z)
+type BoneTransform = ([f32; 3], [f32; 4], [f32; 3]);
+
 /// Animation state for a mob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AnimationState {
@@ -296,10 +302,7 @@ impl AnimationController {
     }
 
     /// Get the current bone transforms (with interpolation).
-    pub fn get_bone_transforms(
-        &self,
-        model: &MobModel,
-    ) -> HashMap<String, ([f32; 3], [f32; 4], [f32; 3])> {
+    pub fn get_bone_transforms(&self, model: &MobModel) -> HashMap<String, BoneTransform> {
         let mut transforms = HashMap::new();
 
         if let Some(anim_state) = self.current_animation {
@@ -2206,35 +2209,33 @@ impl MobModelRegistry {
     }
 
     fn register_all(&mut self) {
-        use mclre_core::EntityType::*;
-
         let entity_types = [
-            Player,
-            Chicken,
-            Cow,
-            Pig,
-            Sheep,
-            Wolf,
-            Villager,
-            Mooshroom,
-            Squid,
-            Bat,
-            Zombie,
-            Creeper,
-            Skeleton,
-            Spider,
-            ZombiePigman,
-            Slime,
-            Enderman,
-            Silverfish,
-            CaveSpider,
-            Ghast,
-            MagmaCube,
-            Blaze,
-            WitherSkeleton,
-            Witch,
-            EnderDragon,
-            Wither,
+            EntityType::Player,
+            EntityType::Chicken,
+            EntityType::Cow,
+            EntityType::Pig,
+            EntityType::Sheep,
+            EntityType::Wolf,
+            EntityType::Villager,
+            EntityType::Mooshroom,
+            EntityType::Squid,
+            EntityType::Bat,
+            EntityType::Zombie,
+            EntityType::Creeper,
+            EntityType::Skeleton,
+            EntityType::Spider,
+            EntityType::ZombiePigman,
+            EntityType::Slime,
+            EntityType::Enderman,
+            EntityType::Silverfish,
+            EntityType::CaveSpider,
+            EntityType::Ghast,
+            EntityType::MagmaCube,
+            EntityType::Blaze,
+            EntityType::WitherSkeleton,
+            EntityType::Witch,
+            EntityType::EnderDragon,
+            EntityType::Wither,
         ];
 
         for entity_type in entity_types {

@@ -18,24 +18,39 @@ use crate::wasm_host::{WasmError, WasmHost, WasmHostConfig};
 /// Errors that can occur during mod loading
 #[derive(Debug, Error)]
 pub enum ModLoaderError {
+    /// Manifest parsing error
     #[error("Manifest error: {0}")]
     Manifest(#[from] ModManifestError),
+    /// Dependency resolution error
     #[error("Dependency error: {0}")]
     Dependency(#[from] DependencyError),
+    /// WASM execution error
     #[error("WASM error: {0}")]
     Wasm(#[from] WasmError),
+    /// Mod registry error
     #[error("Registry error: {0}")]
     Registry(#[from] ModRegistryError),
+    /// I/O error
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
+    /// Mod directory not found
     #[error("Mod directory not found: {0}")]
     ModDirectoryNotFound(String),
+    /// Mod already loaded
     #[error("Mod already loaded: {0}")]
     AlreadyLoaded(String),
+    /// Mod not loaded
     #[error("Mod not loaded: {0}")]
     NotLoaded(String),
+    /// Incompatible MCLRE version
     #[error("Incompatible MCLRE version: required {required}, current {current}")]
-    IncompatibleVersion { required: String, current: String },
+    IncompatibleVersion {
+        /// Required MCLRE version
+        required: String,
+        /// Current MCLRE version
+        current: String,
+    },
+    /// Failed to load mod
     #[error("Failed to load mod: {0}")]
     LoadFailed(String),
 }
@@ -131,7 +146,7 @@ impl ModLoader {
         for mod_id in &resolved.load_order {
             if let Some(manifest) = manifests.iter().find(|m| m.id() == mod_id) {
                 match self.load_mod(manifest) {
-                    Ok(_) => {
+                    Ok(()) => {
                         loaded.push(mod_id.clone());
                         info!("Loaded mod: {}", mod_id);
                     }

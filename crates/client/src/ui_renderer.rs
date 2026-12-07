@@ -19,7 +19,7 @@ impl<'a> UiRenderer<'a> {
     }
 }
 
-impl<'a> UiRendererTrait for UiRenderer<'a> {
+impl UiRendererTrait for UiRenderer<'_> {
     fn draw_rect(&mut self, rect: Rect, color: Color) {
         let color_u32 = color.to_u32();
         self.ui_pipeline.add_quad(

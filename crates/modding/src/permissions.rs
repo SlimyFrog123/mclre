@@ -10,13 +10,18 @@ use thiserror::Error;
 /// Errors related to permissions
 #[derive(Debug, Error)]
 pub enum PermissionError {
+    /// Permission denied for a mod
     #[error("Permission denied: mod {mod_id} lacks {permission:?}")]
     Denied {
+        /// Mod ID that was denied
         mod_id: String,
+        /// Permission that was required
         permission: Permission,
     },
+    /// Mod not found in the permission manager
     #[error("Mod not found: {0}")]
     ModNotFound(String),
+    /// Permission not granted to the mod
     #[error("Permission not granted: {0:?}")]
     NotGranted(Permission),
 }

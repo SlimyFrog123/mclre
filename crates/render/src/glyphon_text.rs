@@ -128,17 +128,14 @@ impl GlyphonTextRenderer {
                 &mut self.font_system,
                 &mut self.text_atlas,
                 viewport,
-                buffers.into_iter().map(|(b, pos)| {
-                    let mut area = TextArea {
-                        buffer: &b.buffer,
-                        left: pos.0,
-                        top: pos.1,
-                        scale: 1.0,
-                        bounds: b.bounds,
-                        default_color: GlyphonColor::rgb(0xFF, 0xFF, 0xFF),
-                        custom_glyphs: &[],
-                    };
-                    area
+                buffers.into_iter().map(|(b, pos)| TextArea {
+                    buffer: &b.buffer,
+                    left: pos.0,
+                    top: pos.1,
+                    scale: 1.0,
+                    bounds: b.bounds,
+                    default_color: GlyphonColor::rgb(0xFF, 0xFF, 0xFF),
+                    custom_glyphs: &[],
                 }),
                 &mut self.swash_cache,
             )

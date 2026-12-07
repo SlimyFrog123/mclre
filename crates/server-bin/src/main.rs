@@ -185,11 +185,11 @@ async fn run_server(config: ServerConfig) -> Result<(), Box<dyn std::error::Erro
     tokio::select! {
         result = server.run_lan() => {
             match result {
-                Ok(_) => info!("Server stopped gracefully"),
+                Ok(()) => info!("Server stopped gracefully"),
                 Err(e) => error!("Server error: {}", e),
             }
         }
-        _ = shutdown_signal => {
+        () = shutdown_signal => {
             info!("Shutdown signal received, stopping server...");
         }
     }
@@ -337,7 +337,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_thread_names(true)
             .with_span_events(FmtSpan::CLOSE)
             .init();
-    };
+    }
 
     info!("Starting MCLRE Dedicated Server");
     info!("Version: {}", env!("CARGO_PKG_VERSION"));
@@ -357,13 +357,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = ServerConfig {
         world_seed: seed,
-        max_players: max_players,
+        max_players,
         motd,
         difficulty: difficulty.into(),
         online_mode,
         view_distance,
         lan_port: port,
-        advertise_lan: advertise_lan && !false, // no_mdns not in file config
+        advertise_lan, // no_mdns not in file config
     };
 
     // Handle UPnP setup if enabled

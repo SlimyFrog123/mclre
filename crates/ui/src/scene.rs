@@ -119,7 +119,7 @@ impl WidgetRegistry {
 
     pub fn unregister(&mut self, id: WidgetId) -> Option<Arc<dyn Widget>> {
         self.widget_types.remove(&id);
-        self.root_widgets.retain(|&id| id != id);
+        self.root_widgets.retain(|&item| item != id);
         self.widgets.remove(&id)
     }
 

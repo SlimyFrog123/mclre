@@ -285,7 +285,7 @@ pub fn create_flat_test_world() -> Result<
                                 bedrock_state
                             } else if wy <= height - 3 {
                                 stone_state
-                            } else if wy <= height - 1 {
+                            } else if wy < height {
                                 dirt_state
                             } else if wy == height {
                                 grass_state
@@ -995,13 +995,13 @@ impl Client {
                     let max_dimension = renderer.device().limits().max_texture_dimension_2d;
                     Self::create_fallback_atlas(&mut renderer, max_dimension, &mut asset_manager);
                 }
-            };
+            }
         }
 
         // Create test entities for entity rendering verification
         {
-            let device = renderer.device().clone();
-            self.test_entities = Self::create_test_entities(&device);
+            let device = renderer.device();
+            self.test_entities = Self::create_test_entities(device);
         }
 
         // Setup input manager - start with menu cursor (title screen is a menu)

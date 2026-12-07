@@ -481,9 +481,7 @@ impl EntityPipeline {
         // Update bone matrices if provided
         if let Some(matrices) = bone_matrices {
             let count = matrices.len().min(64);
-            for i in 0..count {
-                self.bone_data.bones[i] = matrices[i];
-            }
+            self.bone_data.bones[..count].copy_from_slice(&matrices[..count]);
             self.uniform_data.bone_count = count as u32;
         } else {
             self.uniform_data.bone_count = 0;

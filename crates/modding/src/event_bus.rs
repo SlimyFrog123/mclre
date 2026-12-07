@@ -10,12 +10,16 @@ use thiserror::Error;
 /// Errors that can occur in the event bus
 #[derive(Debug, Error)]
 pub enum EventError {
+    /// Event type not registered
     #[error("Event type not registered: {0:?}")]
     EventTypeNotRegistered(EventType),
+    /// Subscription not found
     #[error("Subscription not found: {0}")]
     SubscriptionNotFound(String),
+    /// Event handler panicked
     #[error("Event handler panicked: {0}")]
     HandlerPanicked(String),
+    /// Mod not loaded
     #[error("Mod not loaded: {0}")]
     ModNotLoaded(String),
 }
