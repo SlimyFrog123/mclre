@@ -16,6 +16,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::info;
 
+/// Callback type for connecting to a server with address, port, and UPnP flag.
+type DirectConnectCallback = Arc<dyn Fn(String, u16, bool) + Send + Sync>;
+/// Callback type for connecting to a server with address and port.
+type ConnectCallback = Arc<dyn Fn(String, u16) + Send + Sync>;
+/// Callback type for triggering a refresh.
+type RefreshCallback = Arc<dyn Fn() + Send + Sync>;
+
 // Screen transition types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenTransition {
@@ -2891,11 +2898,11 @@ pub struct MultiplayerScreen {
     refresh_timer: f32,
     is_refreshing: bool,
     /// Callback when user wants to connect to a server
-    on_connect: Option<Arc<dyn Fn(String, u16) + Send + Sync>>,
+    on_connect: Option<ConnectCallback>,
     /// Callback to trigger mDNS discovery
-    on_refresh: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_refresh: Option<RefreshCallback>,
     /// Callback for direct connect with UPnP
-    on_direct_connect: Option<Arc<dyn Fn(String, u16, bool) + Send + Sync>>,
+    on_direct_connect: Option<DirectConnectCallback>,
     /// Whether direct connect dialog is open
     show_direct_connect: bool,
     /// Direct connect dialog input fields

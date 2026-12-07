@@ -23,7 +23,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev libdbus-1-dev
+          sudo apt-get install -y pkg-config libasound2-dev libdbus-1-dev libudev-dev
       - name: Install Rust toolchain (pinned via rust-toolchain.toml)
         run: rustup show
       - name: Format check
@@ -42,12 +42,11 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev
       - name: Install Rust toolchain (pinned via rust-toolchain.toml)
         run: rustup show
       - name: cargo-deny (licenses + advisories graph)
         run: |
-          cargo install cargo-deny --locked --version 0.16.12
+          cargo install cargo-deny --locked --version 0.20.2
           cargo deny check licenses bans sources
       - name: cargo-audit
         uses: rustsec/audit-check@v2

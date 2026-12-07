@@ -24,6 +24,9 @@ pub enum EventError {
     ModNotLoaded(String),
 }
 
+/// Callback type for event handlers.
+type EventCallback = Arc<dyn Fn(&dyn EventData) -> ModResult<()> + Send + Sync>;
+
 /// Subscription ID for managing event subscriptions
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SubscriptionId(pub u64);
@@ -33,7 +36,7 @@ pub struct EventSubscription {
     id: SubscriptionId,
     event_type: EventType,
     mod_id: String,
-    callback: Arc<dyn Fn(&dyn EventData) -> ModResult<()> + Send + Sync>,
+    callback: EventCallback,
 }
 
 /// Typed event bus for mod communication
