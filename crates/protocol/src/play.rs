@@ -1530,6 +1530,44 @@ impl<'a> crate::Decode<'a> for EntityTeleport {
     }
 }
 
+/// Entity Velocity packet (0x1E / 0x28 in LCE).
+/// Velocity components are encoded as i32 = velocity * 8000.0 (clamped to ±3.9).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntityVelocity {
+    pub entity_id: i32,
+    pub velocity_x: i32,
+    pub velocity_y: i32,
+    pub velocity_z: i32,
+}
+
+impl crate::Encode for EntityVelocity {
+    fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
+        buf.put_i32(self.entity_id);
+        buf.put_i32(self.velocity_x);
+        buf.put_i32(self.velocity_y);
+        buf.put_i32(self.velocity_z);
+        Ok(())
+    }
+}
+
+impl<'a> crate::Decode<'a> for EntityVelocity {
+    fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
+        if buf.remaining() < 16 {
+            return Err(crate::ProtocolError::UnexpectedEof);
+        }
+        let entity_id = buf.get_i32();
+        let velocity_x = buf.get_i32();
+        let velocity_y = buf.get_i32();
+        let velocity_z = buf.get_i32();
+        Ok(Self {
+            entity_id,
+            velocity_x,
+            velocity_y,
+            velocity_z,
+        })
+    }
+}
+
 /// Entity Head Rotation packet (0x0B).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityHeadRotation {
@@ -1569,8 +1607,36 @@ pub struct EntityMetadata {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityMetadataEntry {
     pub index: u8,
-    pub data_type: u8,
+    pub data_type: EntityMetadataType,
     pub data: EntityMetadataValue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EntityMetadataType {
+    Byte = 0,
+    Short = 1,
+    Int = 2,
+    Float = 3,
+    String = 4,
+    Slot = 5,
+    Position = 6,
+    // Add more as needed
+}
+
+impl EntityMetadataType {
+    fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Byte),
+            1 => Some(Self::Short),
+            2 => Some(Self::Int),
+            3 => Some(Self::Float),
+            4 => Some(Self::String),
+            5 => Some(Self::Slot),
+            6 => Some(Self::Position),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1590,8 +1656,20 @@ impl crate::Encode for EntityMetadata {
         buf.put_i32(self.entity_id);
         for entry in &self.metadata {
             buf.put_u8(entry.index);
-            buf.put_u8(entry.data_type);
-            // Simplified - would need full metadata encoding
+            buf.put_u8(entry.data_type as u8);
+            match &entry.data {
+                EntityMetadataValue::Byte(v) => buf.put_i8(*v),
+                EntityMetadataValue::Short(v) => buf.put_i16(*v),
+                EntityMetadataValue::Int(v) => buf.put_i32(*v),
+                EntityMetadataValue::Float(v) => buf.put_f32(*v),
+                EntityMetadataValue::String(v) => crate::write_string(buf, v),
+                EntityMetadataValue::Slot(v) => v.encode(buf)?,
+                EntityMetadataValue::Position { x, y, z } => {
+                    buf.put_i32(*x);
+                    buf.put_i32(*y);
+                    buf.put_i32(*z);
+                }
+            }
         }
         buf.put_u8(0xFF); // Terminator
         Ok(())
@@ -1600,20 +1678,61 @@ impl crate::Encode for EntityMetadata {
 
 impl<'a> crate::Decode<'a> for EntityMetadata {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
+        if buf.remaining() < 4 {
+            return Err(crate::ProtocolError::UnexpectedEof);
+        }
         let entity_id = buf.get_i32();
         let mut metadata = Vec::new();
         loop {
+            if buf.remaining() < 1 {
+                return Err(crate::ProtocolError::UnexpectedEof);
+            }
             let index = buf.get_u8();
             if index == 0xFF {
                 break;
             }
-            let data_type = buf.get_u8();
-            // Simplified - would need full metadata decoding
+            if buf.remaining() < 1 {
+                return Err(crate::ProtocolError::UnexpectedEof);
+            }
+            let data_type = match EntityMetadataType::from_u8(buf.get_u8()) {
+                Some(t) => t,
+                None => return Err(crate::ProtocolError::DecodeFailed("invalid metadata type".into())),
+            };
+            let data = match data_type {
+                EntityMetadataType::Byte => {
+                    if buf.remaining() < 1 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    EntityMetadataValue::Byte(buf.get_i8())
+                }
+                EntityMetadataType::Short => {
+                    if buf.remaining() < 2 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    EntityMetadataValue::Short(buf.get_i16())
+                }
+                EntityMetadataType::Int => {
+                    if buf.remaining() < 4 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    EntityMetadataValue::Int(buf.get_i32())
+                }
+                EntityMetadataType::Float => {
+                    if buf.remaining() < 4 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    EntityMetadataValue::Float(buf.get_f32())
+                }
+                EntityMetadataType::String => {
+                    EntityMetadataValue::String(crate::read_string(buf)?)
+                }
+                EntityMetadataType::Slot => {
+                    EntityMetadataValue::Slot(crate::play::ItemStack::decode(buf)?)
+                }
+                EntityMetadataType::Position => {
+                    if buf.remaining() < 12 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    EntityMetadataValue::Position {
+                        x: buf.get_i32(),
+                        y: buf.get_i32(),
+                        z: buf.get_i32(),
+                    }
+                }
+            };
+            metadata.push(EntityMetadataEntry { index, data_type, data });
         }
-        Ok(Self {
-            entity_id,
-            metadata,
-        })
+        Ok(Self { entity_id, metadata })
     }
 }
 

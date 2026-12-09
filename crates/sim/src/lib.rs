@@ -324,6 +324,7 @@ impl SimWorld {
 
                     snapshots.push(crate::entity::PlayerSnapshot {
                         id: player.entity_id,
+                        uuid: player.identity.uuid,
                         position: Vec3::new(
                             player.position.x as f64,
                             player.position.y as f64,
@@ -497,6 +498,72 @@ impl SimWorld {
         self.entity_level.collect_animation_changes()
     }
 
+    /// Get snapshots of all entities for network replication.
+    /// Returns entity snapshots and player snapshots.
+    pub fn get_snapshots(&mut self) -> (Vec<crate::entity::EntitySnapshot>, Vec<crate::entity::PlayerSnapshot>) {
+        let mut entity_snapshots: Vec<crate::entity::EntitySnapshot> = Vec::new();
+        let mut player_snapshots: Vec<crate::entity::PlayerSnapshot> = Vec::new();
+
+        // Get player snapshots
+        let mut player_query = self.ecs_world.query::<&crate::SimPlayer>();
+        for player in player_query.iter(&self.ecs_world) {
+            let pos = Vec3::new(
+                player.position.x as f64,
+                player.position.y as f64,
+                player.position.z as f64,
+            );
+            let vel = Vec3::new(
+                player.velocity.x as f64,
+                player.velocity.y as f64,
+                player.velocity.z as f64,
+            );
+
+            // Default player dimensions
+            const PLAYER_WIDTH: f64 = 0.6;
+            const PLAYER_HEIGHT: f64 = 1.8;
+            const PLAYER_EYE_HEIGHT: f64 = 1.62;
+
+            let min = mclre_core::mth::Vec3::new(
+                pos.x - PLAYER_WIDTH / 2.0,
+                pos.y,
+                pos.z - PLAYER_WIDTH / 2.0,
+            );
+            let max = mclre_core::mth::Vec3::new(
+                pos.x + PLAYER_WIDTH / 2.0,
+                pos.y + PLAYER_HEIGHT,
+                pos.z + PLAYER_WIDTH / 2.0,
+            );
+            let bounding_box = mclre_core::mth::AABB::new(min, max);
+
+            player_snapshots.push(crate::entity::PlayerSnapshot {
+                id: player.entity_id,
+                uuid: player.identity.uuid,
+                position: pos,
+                velocity: Vec3::new(
+                    player.velocity.x as f64,
+                    player.velocity.y as f64,
+                    player.velocity.z as f64,
+                ),
+                bounding_box,
+                health: player.health,
+                max_health: 20.0,
+                is_alive: player.health > 0.0,
+                yaw: player.yaw,
+                pitch: player.pitch,
+                on_ground: player.on_ground,
+                width: 0.6,
+                height: 1.8,
+                eye_height: 1.62,
+                game_mode: player.gamemode as i32,
+            });
+        }
+
+        // Get entity snapshots from entity level
+        let entity_snapshots = self.entity_level.get_entity_snapshots();
+
+        (entity_snapshots, player_snapshots)
+    }
+
     /// Run a closure with mutable access to the RNG.
     /// This limits the mutable borrow of `self` to the closure scope.
     pub fn with_rng_mut<F, R>(&mut self, f: F) -> R
@@ -629,6 +696,7 @@ fn run_ai_impl(
         .iter()
         .map(|p| PlayerSpawnContext {
             id: p.id,
+            uuid: p.uuid,
             position: p.position,
             chunk_x: (p.position.x / 16.0).floor() as i32,
             chunk_z: (p.position.z / 16.0).floor() as i32,

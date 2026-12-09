@@ -381,6 +381,7 @@ pub struct EntitySnapshot {
 #[derive(Debug, Clone)]
 pub struct PlayerSnapshot {
     pub id: i32,
+    pub uuid: uuid::Uuid,
     pub position: Vec3<f64>,
     pub velocity: Vec3<f64>,
     pub bounding_box: AABB<f64>,
@@ -2853,6 +2854,7 @@ impl MobSpawner {
 #[derive(Debug, Clone)]
 pub struct PlayerSpawnContext {
     pub id: i32,
+    pub uuid: uuid::Uuid,
     pub position: Vec3<f64>,
     pub chunk_x: i32,
     pub chunk_z: i32,
@@ -2960,6 +2962,29 @@ impl SimLevel {
             }
         }
         changes
+    }
+
+    /// Get snapshots of all entities for network replication.
+    pub fn get_entity_snapshots(&self) -> Vec<EntitySnapshot> {
+        self.entities
+            .iter()
+            .map(|e| EntitySnapshot {
+                id: e.entity.id,
+                entity_type: e.entity.entity_type,
+                position: e.entity.position,
+                velocity: e.entity.velocity,
+                bounding_box: e.entity.bounding_box,
+                health: e.health,
+                max_health: e.max_health,
+                is_alive: e.is_alive(),
+                yaw: e.entity.yaw,
+                pitch: e.entity.pitch,
+                on_ground: e.entity.on_ground,
+                width: e.entity.width,
+                height: e.entity.height,
+                eye_height: e.entity.eye_height,
+            })
+            .collect()
     }
 
     /// Tick all entities with access to the simulation world for block lookups.

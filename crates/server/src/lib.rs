@@ -3,9 +3,14 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use mclre_core::Vec3;
 use mclre_identity::PlayerIdentity;
 use mclre_net::{LanDiscovery, ServerHandle, Transport, TransportError, UdpTransport};
-use mclre_protocol::play::{EntityAnimationState, EntityAnimationStatePacket};
+use mclre_protocol::play::{
+    EntityAnimationState, EntityAnimationStatePacket, EntityLook, EntityLookAndRelativeMove,
+    EntityMetadata, EntityRelativeMove, EntityStatusPacket, EntityTeleport, EntityVelocity,
+    RemoveEntity, SpawnEntity, SpawnLivingEntity, SpawnPlayer,
+};
 use mclre_protocol::{Encode, ProtocolError};
 use mclre_sim::{GameMode, SimRunner, SimWorld};
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -127,12 +132,32 @@ impl ClientConnection {
     }
 }
 
+/// Per-client entity tracking state.
+#[derive(Debug, Clone)]
+struct ClientEntityState {
+    /// Last known position for this entity (for relative movement calculation)
+    last_position: Vec3<f64>,
+    /// Last known rotation
+    last_yaw: f32,
+    last_pitch: f32,
+    /// Last known head rotation
+    last_head_yaw: f32,
+    /// Last known on_ground state
+    last_on_ground: bool,
+    /// Last known velocity
+    last_velocity: Vec3<f64>,
+    /// Whether this entity has been spawned for this client
+    spawned: bool,
+}
+
 /// Server handles the main server loop and client connections.
 pub struct Server {
     config: ServerConfig,
     sim_runner: Arc<parking_lot::Mutex<SimRunner>>,
     sim_world: Arc<parking_lot::Mutex<SimWorld>>,
     clients: Arc<parking_lot::Mutex<Vec<ClientConnection>>>,
+    /// Per-client entity tracking: client_identity -> (entity_id -> state)
+    client_entity_states: Arc<parking_lot::Mutex<HashMap<PlayerIdentity, HashMap<i32, ClientEntityState>>>>,
     next_entity_id: Arc<parking_lot::Mutex<i32>>,
     running: Arc<parking_lot::Mutex<bool>>,
     shutdown_tx: Option<Sender<()>>,
@@ -154,6 +179,7 @@ impl Server {
             sim_runner,
             sim_world,
             clients: Arc::new(parking_lot::Mutex::new(Vec::new())),
+            client_entity_states: Arc::new(parking_lot::Mutex::new(HashMap::new())),
             next_entity_id: Arc::new(parking_lot::Mutex::new(1)),
             running: Arc::new(parking_lot::Mutex::new(false)),
             shutdown_tx: None,
@@ -200,6 +226,9 @@ impl Server {
 
             // Process client connections
             self.process_clients()?;
+
+            // Replicate entities to clients
+            self.replicate_entities()?;
 
             // Sleep to maintain tick rate
             let elapsed = start.elapsed();
@@ -271,8 +300,8 @@ impl Server {
         for buf in packets_to_send {
             // In a real implementation, we'd send to specific clients
             // For now, broadcast to all (placeholder)
-            let clients = self.clients.lock();
-            for client in clients.iter() {
+            let mut clients = self.clients.lock();
+            for client in clients.iter_mut() {
                 let _ = client.transport.send(buf.clone());
             }
         }
@@ -300,7 +329,7 @@ impl Server {
         }
 
         // Send to all connected clients
-        let clients = self.clients.lock();
+        let mut clients = self.clients.lock();
         for (entity_id, state) in changes {
             let packet = EntityAnimationStatePacket { entity_id, state };
             let mut buf = bytes::BytesMut::new();
@@ -309,12 +338,247 @@ impl Server {
                 continue;
             }
 
-            for client in clients.iter() {
+            for client in clients.iter_mut() {
                 if let Err(e) = client.transport.send(buf.clone()) {
                     warn!(
                         "Failed to send animation state to client {}: {}",
                         client.identity.username, e
                     );
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Replicate entities to all clients.
+    /// This sends spawn packets for new entities, movement updates, velocity, metadata, and removals.
+    fn replicate_entities(&mut self) -> Result<(), ServerError> {
+        // Get current entity snapshots from simulation
+        let (entity_snapshots, player_snapshots) = {
+            let mut sim = self.sim_world.lock();
+            sim.get_snapshots()
+        };
+
+        // Get all clients
+        let mut clients = self.clients.lock();
+        if clients.is_empty() {
+            return Ok(());
+        }
+
+        // Get client entity states
+        let mut client_states = self.client_entity_states.lock();
+
+        // Ensure each client has an entry
+        for client in clients.iter() {
+            client_states.entry(client.identity.clone()).or_default();
+        }
+
+        // Process each entity
+        for entity_snapshot in &entity_snapshots {
+            let entity_id = entity_snapshot.id;
+
+            // Check if entity was removed
+            if !entity_snapshot.is_alive {
+                // Send removal to all clients that have it spawned
+                let remove_packet = RemoveEntity {
+                    entity_ids: vec![entity_id],
+                };
+                for client in clients.iter_mut() {
+                    if let Some(client_state) = client_states.get_mut(&client.identity) {
+                        if client_state.get(&entity_id).map(|s| s.spawned).unwrap_or(false) {
+                            if let Err(e) = client.send_packet(&remove_packet) {
+                                warn!("Failed to send RemoveEntity to {}: {}", client.identity.username, e);
+                            }
+                            client_state.remove(&entity_id);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            // Process for each client
+            for client in clients.iter_mut() {
+                let client_state_map = client_states.get_mut(&client.identity).unwrap();
+                let entity_state = client_state_map.entry(entity_id).or_insert_with(|| ClientEntityState {
+                    last_position: Vec3::new(0.0, 0.0, 0.0),
+                    last_yaw: 0.0,
+                    last_pitch: 0.0,
+                    last_head_yaw: 0.0,
+                    last_on_ground: false,
+                    last_velocity: Vec3::new(0.0, 0.0, 0.0),
+                    spawned: false,
+                });
+
+                // If not spawned yet, send spawn packet
+                if !entity_state.spawned {
+                    // Determine spawn packet type based on entity type
+                    match entity_snapshot.entity_type {
+                        mclre_core::EntityType::Player => {
+                            // Find matching player snapshot
+                            if let Some(player_snap) = player_snapshots.iter().find(|p| p.id == entity_id) {
+                                let packet = SpawnPlayer {
+                                    entity_id,
+                                    player_uuid: player_snap.uuid,
+                                    x: entity_snapshot.position.x,
+                                    y: entity_snapshot.position.y,
+                                    z: entity_snapshot.position.z,
+                                    yaw: entity_snapshot.yaw,
+                                    pitch: entity_snapshot.pitch,
+                                };
+                                if let Err(e) = client.send_packet(&packet) {
+                                    warn!("Failed to send SpawnPlayer to {}: {}", client.identity.username, e);
+                                }
+                            }
+                        }
+                        _ => {
+                            // Regular entity/mob spawn
+                            let packet = SpawnLivingEntity {
+                                entity_id,
+                                entity_uuid: uuid::Uuid::nil(), // TODO: proper UUID tracking
+                                entity_type: entity_snapshot.entity_type as i32,
+                                x: entity_snapshot.position.x,
+                                y: entity_snapshot.position.y,
+                                z: entity_snapshot.position.z,
+                                yaw: entity_snapshot.yaw,
+                                pitch: entity_snapshot.pitch,
+                                head_yaw: entity_snapshot.yaw, // Use yaw as head_yaw for now
+                                velocity_x: (entity_snapshot.velocity.x * 8000.0).clamp(-32768.0, 32767.0) as i16,
+                                velocity_y: (entity_snapshot.velocity.y * 8000.0).clamp(-32768.0, 32767.0) as i16,
+                                velocity_z: (entity_snapshot.velocity.z * 8000.0).clamp(-32768.0, 32767.0) as i16,
+                            };
+                            if let Err(e) = client.send_packet(&packet) {
+                                warn!("Failed to send SpawnLivingEntity to {}: {}", client.identity.username, e);
+                            }
+                        }
+                    }
+                    entity_state.spawned = true;
+                }
+
+                // Update position/rotation with relative or absolute updates
+                let pos_delta = Vec3::new(
+                    entity_snapshot.position.x - entity_state.last_position.x,
+                    entity_snapshot.position.y - entity_state.last_position.y,
+                    entity_snapshot.position.z - entity_state.last_position.z,
+                );
+
+                // Convert to 1/32 block units (LCE fixed-point)
+                let delta_x = (pos_delta.x * 32.0).round() as i32;
+                let delta_y = (pos_delta.y * 32.0).round() as i32;
+                let delta_z = (pos_delta.z * 32.0).round() as i32;
+
+                // Check if we need absolute teleport (delta exceeds i8 range)
+                let needs_teleport = delta_x < -128 || delta_x > 127 ||
+                                     delta_y < -128 || delta_y > 127 ||
+                                     delta_z < -128 || delta_z > 127;
+
+                let yaw_delta = (entity_snapshot.yaw - entity_state.last_yaw).abs();
+                let pitch_delta = (entity_snapshot.pitch - entity_state.last_pitch).abs();
+                let head_yaw_delta = (entity_snapshot.yaw - entity_state.last_head_yaw).abs(); // Using yaw as head_yaw
+
+                let rotation_changed = yaw_delta > 0.5 || pitch_delta > 0.5 || head_yaw_delta > 0.5;
+
+                if needs_teleport {
+                    // Send absolute teleport
+                    let packet = EntityTeleport {
+                        entity_id,
+                        x: entity_snapshot.position.x,
+                        y: entity_snapshot.position.y,
+                        z: entity_snapshot.position.z,
+                        yaw: entity_snapshot.yaw,
+                        pitch: entity_snapshot.pitch,
+                        on_ground: entity_snapshot.on_ground,
+                    };
+                    if let Err(e) = client.send_packet(&packet) {
+                        warn!("Failed to send EntityTeleport to {}: {}", client.identity.username, e);
+                    }
+                    entity_state.last_position = entity_snapshot.position;
+                    entity_state.last_yaw = entity_snapshot.yaw;
+                    entity_state.last_pitch = entity_snapshot.pitch;
+                    entity_state.last_head_yaw = entity_snapshot.yaw;
+                    entity_state.last_on_ground = entity_snapshot.on_ground;
+                } else if delta_x != 0 || delta_y != 0 || delta_z != 0 || rotation_changed {
+                    // Send relative move or look packet
+                    // LCE uses i16 for deltas (position * 32, clamped to i16)
+                    let delta_x = delta_x.clamp(-32768, 32767) as i16;
+                    let delta_y = delta_y.clamp(-32768, 32767) as i16;
+                    let delta_z = delta_z.clamp(-32768, 32767) as i16;
+
+                    if delta_x != 0 || delta_y != 0 || delta_z != 0 {
+                        if rotation_changed {
+                            let packet = EntityLookAndRelativeMove {
+                                entity_id,
+                                delta_x,
+                                delta_y,
+                                delta_z,
+                                yaw: entity_snapshot.yaw,
+                                pitch: entity_snapshot.pitch,
+                                on_ground: entity_snapshot.on_ground,
+                            };
+                            if let Err(e) = client.send_packet(&packet) {
+                                warn!("Failed to send EntityLookAndRelativeMove to {}: {}", client.identity.username, e);
+                            }
+                        } else {
+                            let packet = EntityRelativeMove {
+                                entity_id,
+                                delta_x,
+                                delta_y,
+                                delta_z,
+                                on_ground: entity_snapshot.on_ground,
+                            };
+                            if let Err(e) = client.send_packet(&packet) {
+                                warn!("Failed to send EntityRelativeMove to {}: {}", client.identity.username, e);
+                            }
+                        }
+                    } else if rotation_changed {
+                        let packet = EntityLook {
+                            entity_id,
+                            yaw: entity_snapshot.yaw,
+                            pitch: entity_snapshot.pitch,
+                            on_ground: entity_snapshot.on_ground,
+                        };
+                        if let Err(e) = client.send_packet(&packet) {
+                            warn!("Failed to send EntityLook to {}: {}", client.identity.username, e);
+                        }
+                    }
+
+                    // Update head rotation if needed (simplified: use yaw)
+                    if head_yaw_delta > 0.5 {
+                        let packet = mclre_protocol::play::EntityHeadRotation {
+                            entity_id,
+                            head_yaw: entity_snapshot.yaw,
+                        };
+                        if let Err(e) = client.send_packet(&packet) {
+                            warn!("Failed to send EntityHeadRotation to {}: {}", client.identity.username, e);
+                        }
+                    }
+
+                    // Update velocity if changed significantly
+                    let vel_delta = Vec3::new(
+                        entity_snapshot.velocity.x - entity_state.last_velocity.x,
+                        entity_snapshot.velocity.y - entity_state.last_velocity.y,
+                        entity_snapshot.velocity.z - entity_state.last_velocity.z,
+                    );
+                    let vel_mag_sq = vel_delta.x * vel_delta.x + vel_delta.y * vel_delta.y + vel_delta.z * vel_delta.z;
+                    if vel_mag_sq > 0.001 {
+                        let packet = EntityVelocity {
+                            entity_id,
+                            velocity_x: (entity_snapshot.velocity.x * 8000.0).clamp(-2147483648.0, 2147483647.0) as i32,
+                            velocity_y: (entity_snapshot.velocity.y * 8000.0).clamp(-2147483648.0, 2147483647.0) as i32,
+                            velocity_z: (entity_snapshot.velocity.z * 8000.0).clamp(-2147483648.0, 2147483647.0) as i32,
+                        };
+                        if let Err(e) = client.send_packet(&packet) {
+                            warn!("Failed to send EntityVelocity to {}: {}", client.identity.username, e);
+                        }
+                        entity_state.last_velocity = entity_snapshot.velocity;
+                    }
+
+                    // Update last known state
+                    entity_state.last_position = entity_snapshot.position;
+                    entity_state.last_yaw = entity_snapshot.yaw;
+                    entity_state.last_pitch = entity_snapshot.pitch;
+                    entity_state.last_head_yaw = entity_snapshot.yaw;
+                    entity_state.last_on_ground = entity_snapshot.on_ground;
                 }
             }
         }
