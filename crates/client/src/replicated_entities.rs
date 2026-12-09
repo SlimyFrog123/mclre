@@ -1,0 +1,823 @@
+//! Client-side replicated entity store.
+//!
+//! This module manages entities replicated from the server via network packets.
+//! It maintains a separate store from authoritative simulation entities.
+
+use mclre_core::{EntityType, Vec3};
+use mclre_protocol::play::EntityMetadata;
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::sync::Arc;
+use uuid::Uuid;
+
+/// Represents a replicated entity on the client.
+#[derive(Debug, Clone)]
+pub struct ReplicatedEntity {
+    /// Network entity ID (from server)
+    pub entity_id: i32,
+    /// Persistent UUID (for players and some entities)
+    pub uuid: Option<Uuid>,
+    /// Entity type
+    pub entity_type: EntityType,
+    /// Position in world coordinates (blocks)
+    pub position: Vec3<f64>,
+    /// Velocity in blocks/tick
+    pub velocity: Vec3<f64>,
+    /// Yaw rotation (radians)
+    pub yaw: f32,
+    /// Pitch rotation (radians)
+    pub pitch: f32,
+    /// Head yaw rotation (radians)
+    pub head_yaw: f32,
+    /// Whether the entity is on ground
+    pub on_ground: bool,
+    /// Entity metadata
+    pub metadata: EntityMetadata,
+    /// Whether this entity has been fully spawned (received spawn packet)
+    pub spawned: bool,
+    /// Last tick this entity was updated
+    pub last_update_tick: u64,
+}
+
+impl ReplicatedEntity {
+    /// Create a new replicated entity from a spawn packet.
+    pub fn from_spawn_living(
+        entity_id: i32,
+        entity_uuid: Uuid,
+        entity_type: EntityType,
+        x: i32,
+        y: i32,
+        z: i32,
+        yaw: u8,
+        pitch: u8,
+        head_yaw: u8,
+        velocity_x: i16,
+        velocity_y: i16,
+        velocity_z: i16,
+        metadata: EntityMetadata,
+    ) -> Self {
+        // Convert from LCE fixed-point (position * 32) to world coordinates
+        let position = Vec3::new(x as f64 / 32.0, y as f64 / 32.0, z as f64 / 32.0);
+        // Convert velocity from LCE format (velocity * 8000)
+        let velocity = Vec3::new(
+            velocity_x as f64 / 8000.0,
+            velocity_y as f64 / 8000.0,
+            velocity_z as f64 / 8000.0,
+        );
+        // Convert LCE angles (0-255 = 0-360°) to radians
+        let yaw = (yaw as f32 / 256.0) * 360.0_f32.to_radians();
+        let pitch = (pitch as f32 / 256.0) * 360.0_f32.to_radians();
+        let head_yaw = (head_yaw as f32 / 256.0) * 360.0_f32.to_radians();
+
+        Self {
+            entity_id,
+            uuid: if entity_uuid.is_nil() {
+                None
+            } else {
+                Some(entity_uuid)
+            },
+            entity_type,
+            position,
+            velocity,
+            yaw,
+            pitch,
+            head_yaw,
+            on_ground: false,
+            metadata,
+            spawned: true,
+            last_update_tick: 0,
+        }
+    }
+
+    /// Create a new replicated entity from a player spawn packet.
+    pub fn from_spawn_player(
+        entity_id: i32,
+        player_uuid: Uuid,
+        x: i32,
+        y: i32,
+        z: i32,
+        yaw: u8,
+        pitch: u8,
+        head_yaw: u8,
+        metadata: EntityMetadata,
+    ) -> Self {
+        let position = Vec3::new(x as f64 / 32.0, y as f64 / 32.0, z as f64 / 32.0);
+        let yaw = (yaw as f32 / 256.0) * 360.0_f32.to_radians();
+        let pitch = (pitch as f32 / 256.0) * 360.0_f32.to_radians();
+        let head_yaw = (head_yaw as f32 / 256.0) * 360.0_f32.to_radians();
+
+        Self {
+            entity_id,
+            uuid: Some(player_uuid),
+            entity_type: EntityType::Player,
+            position,
+            velocity: Vec3::new(0.0, 0.0, 0.0),
+            yaw,
+            pitch,
+            head_yaw,
+            on_ground: false,
+            metadata,
+            spawned: true,
+            last_update_tick: 0,
+        }
+    }
+
+    /// Apply a relative move packet.
+    pub fn apply_relative_move(&mut self, delta_x: i8, delta_y: i8, delta_z: i8, on_ground: bool) {
+        // Convert from LCE fixed-point delta (1/32 block) to world coordinates
+        self.position.x += delta_x as f64 / 32.0;
+        self.position.y += delta_y as f64 / 32.0;
+        self.position.z += delta_z as f64 / 32.0;
+        self.on_ground = on_ground;
+    }
+
+    /// Apply a look packet (rotation only).
+    pub fn apply_look(&mut self, yaw: u8, pitch: u8, on_ground: bool) {
+        self.yaw = (yaw as f32 / 256.0) * 360.0_f32.to_radians();
+        self.pitch = (pitch as f32 / 256.0) * 360.0_f32.to_radians();
+        self.on_ground = on_ground;
+    }
+
+    /// Apply a look and relative move packet.
+    pub fn apply_look_and_relative_move(
+        &mut self,
+        delta_x: i8,
+        delta_y: i8,
+        delta_z: i8,
+        yaw: u8,
+        pitch: u8,
+        on_ground: bool,
+    ) {
+        self.position.x += delta_x as f64 / 32.0;
+        self.position.y += delta_y as f64 / 32.0;
+        self.position.z += delta_z as f64 / 32.0;
+        self.yaw = (yaw as f32 / 256.0) * 360.0_f32.to_radians();
+        self.pitch = (pitch as f32 / 256.0) * 360.0_f32.to_radians();
+        self.on_ground = on_ground;
+    }
+
+    /// Apply a teleport packet (absolute position).
+    pub fn apply_teleport(&mut self, x: i32, y: i32, z: i32, yaw: u8, pitch: u8, on_ground: bool) {
+        self.position = Vec3::new(x as f64 / 32.0, y as f64 / 32.0, z as f64 / 32.0);
+        self.yaw = (yaw as f32 / 256.0) * 360.0_f32.to_radians();
+        self.pitch = (pitch as f32 / 256.0) * 360.0_f32.to_radians();
+        self.on_ground = on_ground;
+    }
+
+    /// Apply a head rotation packet.
+    pub fn apply_head_rotation(&mut self, head_yaw: u8) {
+        self.head_yaw = (head_yaw as f32 / 256.0) * 360.0_f32.to_radians();
+    }
+
+    /// Apply a velocity packet.
+    pub fn apply_velocity(&mut self, velocity_x: i32, velocity_y: i32, velocity_z: i32) {
+        self.velocity = Vec3::new(
+            velocity_x as f64 / 8000.0,
+            velocity_y as f64 / 8000.0,
+            velocity_z as f64 / 8000.0,
+        );
+    }
+
+    /// Apply metadata update.
+    pub fn apply_metadata(&mut self, metadata: EntityMetadata) {
+        self.metadata = metadata;
+    }
+
+    /// Get position as f32 for rendering.
+    pub fn position_f32(&self) -> Vec3<f32> {
+        Vec3::new(
+            self.position.x as f32,
+            self.position.y as f32,
+            self.position.z as f32,
+        )
+    }
+}
+
+/// Client-side replicated entity store.
+/// Maintains entities per-player for split-screen support.
+#[derive(Debug)]
+pub struct ReplicatedEntityStore {
+    /// Entities keyed by player index (for split-screen) and entity ID
+    entities: Mutex<HashMap<usize, HashMap<i32, ReplicatedEntity>>>,
+    /// Current tick counter
+    current_tick: Mutex<u64>,
+}
+
+impl Default for ReplicatedEntityStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ReplicatedEntityStore {
+    /// Create a new replicated entity store.
+    pub fn new() -> Self {
+        Self {
+            entities: Mutex::new(HashMap::new()),
+            current_tick: Mutex::new(0),
+        }
+    }
+
+    /// Increment the tick counter.
+    pub fn next_tick(&self) {
+        *self.current_tick.lock() += 1;
+    }
+
+    /// Get the current tick.
+    pub fn current_tick(&self) -> u64 {
+        *self.current_tick.lock()
+    }
+
+    /// Get or create the entity map for a player index.
+    fn get_player_entities(
+        &self,
+        player_index: usize,
+    ) -> parking_lot::MutexGuard<'_, HashMap<usize, HashMap<i32, ReplicatedEntity>>> {
+        self.entities.lock()
+    }
+
+    /// Get a mutable reference to a player's entity map.
+    fn get_player_entities_mut(
+        &self,
+        player_index: usize,
+    ) -> parking_lot::MutexGuard<'_, HashMap<usize, HashMap<i32, ReplicatedEntity>>> {
+        self.entities.lock()
+    }
+
+    /// Add or update a replicated entity from a spawn living entity packet.
+    pub fn add_spawn_living(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        entity_uuid: Uuid,
+        entity_type: EntityType,
+        x: i32,
+        y: i32,
+        z: i32,
+        yaw: u8,
+        pitch: u8,
+        head_yaw: u8,
+        velocity_x: i16,
+        velocity_y: i16,
+        velocity_z: i16,
+        metadata: EntityMetadata,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities.entry(player_index).or_default();
+
+        let mut entity = ReplicatedEntity::from_spawn_living(
+            entity_id,
+            entity_uuid,
+            entity_type,
+            x,
+            y,
+            z,
+            yaw,
+            pitch,
+            head_yaw,
+            velocity_x,
+            velocity_y,
+            velocity_z,
+            metadata,
+        );
+        entity.last_update_tick = *self.current_tick.lock();
+
+        // Handle duplicate spawn safely
+        if let Some(existing) = player_entities.get(&entity_id) {
+            if existing.spawned {
+                // Already spawned, update instead
+                *player_entities.get_mut(&entity_id).unwrap() = entity;
+                return Ok(());
+            }
+        }
+
+        player_entities.insert(entity_id, entity);
+        Ok(())
+    }
+
+    /// Add or update a replicated entity from a spawn player packet.
+    pub fn add_spawn_player(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        player_uuid: Uuid,
+        x: i32,
+        y: i32,
+        z: i32,
+        yaw: u8,
+        pitch: u8,
+        head_yaw: u8,
+        metadata: EntityMetadata,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities.entry(player_index).or_default();
+
+        let mut entity = ReplicatedEntity::from_spawn_player(
+            entity_id,
+            player_uuid,
+            x,
+            y,
+            z,
+            yaw,
+            pitch,
+            head_yaw,
+            metadata,
+        );
+        entity.last_update_tick = *self.current_tick.lock();
+
+        if let Some(existing) = player_entities.get(&entity_id) {
+            if existing.spawned {
+                *player_entities.get_mut(&entity_id).unwrap() = entity;
+                return Ok(());
+            }
+        }
+
+        player_entities.insert(entity_id, entity);
+        Ok(())
+    }
+
+    /// Apply a relative move packet.
+    pub fn apply_relative_move(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        delta_x: i8,
+        delta_y: i8,
+        delta_z: i8,
+        on_ground: bool,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_relative_move(delta_x, delta_y, delta_z, on_ground);
+        entity.last_update_tick = *self.current_tick.lock();
+        Ok(())
+    }
+
+    /// Apply a look packet.
+    pub fn apply_look(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        yaw: u8,
+        pitch: u8,
+        on_ground: bool,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_look(yaw, pitch, on_ground);
+        entity.last_update_tick = *self.current_tick.lock();
+        Ok(())
+    }
+
+    /// Apply a look and relative move packet.
+    pub fn apply_look_and_relative_move(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        delta_x: i8,
+        delta_y: i8,
+        delta_z: i8,
+        yaw: u8,
+        pitch: u8,
+        on_ground: bool,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_look_and_relative_move(delta_x, delta_y, delta_z, yaw, pitch, on_ground);
+        entity.last_update_tick = *self.current_tick.lock();
+        Ok(())
+    }
+
+    /// Apply a teleport packet.
+    pub fn apply_teleport(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        x: i32,
+        y: i32,
+        z: i32,
+        yaw: u8,
+        pitch: u8,
+        on_ground: bool,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_teleport(x, y, z, yaw, pitch, on_ground);
+        entity.last_update_tick = *self.current_tick.lock();
+        Ok(())
+    }
+
+    /// Apply a head rotation packet.
+    pub fn apply_head_rotation(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        head_yaw: u8,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_head_rotation(head_yaw);
+        entity.last_update_tick = *self.current_tick.lock();
+        Ok(())
+    }
+
+    /// Apply a velocity packet.
+    pub fn apply_velocity(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        velocity_x: i32,
+        velocity_y: i32,
+        velocity_z: i32,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_velocity(velocity_x, velocity_y, velocity_z);
+        entity.last_update_tick = *self.current_tick.lock();
+        Ok(())
+    }
+
+    /// Apply a metadata packet.
+    pub fn apply_metadata(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        metadata: EntityMetadata,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_metadata(metadata);
+        entity.last_update_tick = *self.current_tick.lock();
+        Ok(())
+    }
+
+    /// Remove an entity.
+    pub fn remove_entity(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        if player_entities.remove(&entity_id).is_none() {
+            return Err(ReplicatedEntityError::EntityNotFound);
+        }
+        Ok(())
+    }
+
+    /// Remove multiple entities.
+    pub fn remove_entities(&self, player_index: usize, entity_ids: &[i32]) {
+        let mut entities = self.entities.lock();
+        if let Some(player_entities) = entities.get_mut(&player_index) {
+            for id in entity_ids {
+                player_entities.remove(id);
+            }
+        }
+    }
+
+    /// Get an entity for rendering.
+    pub fn get_entity(&self, player_index: usize, entity_id: i32) -> Option<ReplicatedEntity> {
+        let entities = self.entities.lock();
+        entities.get(&player_index)?.get(&entity_id).cloned()
+    }
+
+    /// Get all entities for a player (for rendering).
+    pub fn get_all_entities(&self, player_index: usize) -> Vec<ReplicatedEntity> {
+        let entities = self.entities.lock();
+        entities
+            .get(&player_index)
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Get all entities that are spawned and ready for rendering.
+    pub fn get_renderable_entities(&self, player_index: usize) -> Vec<ReplicatedEntity> {
+        let entities = self.entities.lock();
+        entities
+            .get(&player_index)
+            .map(|m| m.values().filter(|e| e.spawned).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Clear all entities for a player (on disconnect/world teardown).
+    pub fn clear_player_entities(&self, player_index: usize) {
+        let mut entities = self.entities.lock();
+        entities.remove(&player_index);
+    }
+
+    /// Clear all entities for all players.
+    pub fn clear_all(&self) {
+        let mut entities = self.entities.lock();
+        entities.clear();
+    }
+}
+
+/// Errors for replicated entity operations.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplicatedEntityError {
+    #[error("Player index not found")]
+    PlayerNotFound,
+    #[error("Entity not found")]
+    EntityNotFound,
+    #[error("Entity already exists")]
+    EntityAlreadyExists,
+    #[error("Invalid packet data")]
+    InvalidPacket,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mclre_protocol::play::{
+        EntityMetadata, EntityMetadataEntry, EntityMetadataType, EntityMetadataValue,
+    };
+
+    #[test]
+    fn test_replicated_entity_store_basic() {
+        let store = ReplicatedEntityStore::new();
+
+        // Add a spawn living entity
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+            )
+            .unwrap();
+
+        // Get the entity
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.entity_id, 1);
+        assert_eq!(entity.entity_type, EntityType::Zombie);
+        assert!((entity.position.x - 100.0).abs() < 0.01);
+        assert!((entity.position.y - 64.0).abs() < 0.01);
+        assert!((entity.position.z - 100.0).abs() < 0.01);
+        assert!(entity.spawned);
+    }
+
+    #[test]
+    fn test_relative_move() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+            )
+            .unwrap();
+
+        // Apply relative move: +1 block in X (32 * 1/32 = 1 block)
+        store.apply_relative_move(0, 1, 32, 0, 0, true).unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert!((entity.position.x - 101.0).abs() < 0.01);
+        assert!(entity.on_ground);
+    }
+
+    #[test]
+    fn test_teleport() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+            )
+            .unwrap();
+
+        // Teleport to new position
+        store
+            .apply_teleport(0, 1, 200 * 32, 70 * 32, 200 * 32, 64, 0, false)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert!((entity.position.x - 200.0).abs() < 0.01);
+        assert!((entity.position.y - 70.0).abs() < 0.01);
+        assert!((entity.position.z - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_duplicate_spawn_handling() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata.clone(),
+            )
+            .unwrap();
+
+        // Add again with different position (should update)
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                200 * 32,
+                70 * 32,
+                200 * 32,
+                64,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+            )
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert!((entity.position.x - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_remove_entity() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+            )
+            .unwrap();
+
+        store.remove_entity(0, 1).unwrap();
+        assert!(store.get_entity(0, 1).is_none());
+    }
+
+    #[test]
+    fn test_clear_on_disconnect() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+            )
+            .unwrap();
+
+        store.clear_player_entities(0);
+        assert!(store.get_all_entities(0).is_empty());
+    }
+
+    #[test]
+    fn test_velocity_application() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+            )
+            .unwrap();
+
+        // Apply velocity: 1 block/tick in X (8000 * 1 = 8000)
+        store.apply_velocity(0, 1, 8000, 0, 0).unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert!((entity.velocity.x - 1.0).abs() < 0.001);
+    }
+}

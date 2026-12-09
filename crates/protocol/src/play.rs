@@ -921,58 +921,64 @@ impl<'a> crate::Decode<'a> for ItemStack {
 // Entity Packets (Server -> Client)
 // ============================================================================
 
-/// Spawn Entity packet (0x00).
+/// Spawn Entity packet (0x00 / 0x00 in LCE - AddEntityPacket).
+/// LCE format for basic entities (projectiles, items, etc.): entity_id (i16), type (u8),
+/// x/y/z (i32 = pos * 32), yaw/pitch (u8), velocity (i16).
+/// MCLRE adds UUID and metadata for extensibility.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpawnEntity {
     pub entity_id: i32,
     pub entity_uuid: Uuid,
-    pub entity_type: i32, // Matches EntityType enum values
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub head_yaw: f32,
+    pub entity_type: u8,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub yaw: u8,
+    pub pitch: u8,
+    pub head_yaw: u8,
     pub velocity_x: i16,
     pub velocity_y: i16,
     pub velocity_z: i16,
+    pub metadata: EntityMetadata,
 }
 
 impl crate::Encode for SpawnEntity {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
-        buf.put_i32(self.entity_id);
+        buf.put_i16(self.entity_id as i16);
         crate::write_uuid(buf, self.entity_uuid);
-        buf.put_i32(self.entity_type);
-        buf.put_f64(self.x);
-        buf.put_f64(self.y);
-        buf.put_f64(self.z);
-        buf.put_f32(self.yaw);
-        buf.put_f32(self.pitch);
-        buf.put_f32(self.head_yaw);
+        buf.put_u8(self.entity_type);
+        buf.put_i32(self.x);
+        buf.put_i32(self.y);
+        buf.put_i32(self.z);
+        buf.put_u8(self.yaw);
+        buf.put_u8(self.pitch);
+        buf.put_u8(self.head_yaw);
         buf.put_i16(self.velocity_x);
         buf.put_i16(self.velocity_y);
         buf.put_i16(self.velocity_z);
+        self.metadata.encode(buf)?;
         Ok(())
     }
 }
 
 impl<'a> crate::Decode<'a> for SpawnEntity {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 60 {
+        if buf.remaining() < 30 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
-        let entity_id = buf.get_i32();
+        let entity_id = buf.get_i16() as i32;
         let entity_uuid = crate::read_uuid(buf)?;
-        let entity_type = buf.get_i32();
-        let x = buf.get_f64();
-        let y = buf.get_f64();
-        let z = buf.get_f64();
-        let yaw = buf.get_f32();
-        let pitch = buf.get_f32();
-        let head_yaw = buf.get_f32();
+        let entity_type = buf.get_u8();
+        let x = buf.get_i32();
+        let y = buf.get_i32();
+        let z = buf.get_i32();
+        let yaw = buf.get_u8();
+        let pitch = buf.get_u8();
+        let head_yaw = buf.get_u8();
         let velocity_x = buf.get_i16();
         let velocity_y = buf.get_i16();
         let velocity_z = buf.get_i16();
+        let metadata = EntityMetadata::decode(buf)?;
         Ok(Self {
             entity_id,
             entity_uuid,
@@ -986,47 +992,58 @@ impl<'a> crate::Decode<'a> for SpawnEntity {
             velocity_x,
             velocity_y,
             velocity_z,
+            metadata,
         })
     }
 }
 
-/// Spawn Player packet (0x01).
+/// Spawn Player packet (0x01 / 0x20 in LCE - AddPlayerPacket).
+/// LCE format: entity_id (i16), name (string), x/y/z (i32 = pos * 32),
+/// yaw/pitch (u8), carried_item (i32), xuid/OnlineXuid (PlayerUID), skin/cape IDs, privileges, head_yaw (u8).
+/// MCLRE simplified: entity_id (i32), player_uuid (Uuid), x/y/z (i32), yaw/pitch/head_yaw (u8), metadata.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpawnPlayer {
     pub entity_id: i32,
     pub player_uuid: Uuid,
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub yaw: f32,
-    pub pitch: f32,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub yaw: u8,
+    pub pitch: u8,
+    pub head_yaw: u8,
+    pub metadata: EntityMetadata,
 }
 
 impl crate::Encode for SpawnPlayer {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
-        buf.put_i32(self.entity_id);
+        buf.put_i16(self.entity_id as i16);
+        // LCE writes name string, we write UUID
         crate::write_uuid(buf, self.player_uuid);
-        buf.put_f64(self.x);
-        buf.put_f64(self.y);
-        buf.put_f64(self.z);
-        buf.put_f32(self.yaw);
-        buf.put_f32(self.pitch);
+        buf.put_i32(self.x);
+        buf.put_i32(self.y);
+        buf.put_i32(self.z);
+        buf.put_u8(self.yaw);
+        buf.put_u8(self.pitch);
+        buf.put_u8(self.head_yaw);
+        self.metadata.encode(buf)?;
         Ok(())
     }
 }
 
 impl<'a> crate::Decode<'a> for SpawnPlayer {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 42 {
+        if buf.remaining() < 30 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
-        let entity_id = buf.get_i32();
+        let entity_id = buf.get_i16() as i32;
         let player_uuid = crate::read_uuid(buf)?;
-        let x = buf.get_f64();
-        let y = buf.get_f64();
-        let z = buf.get_f64();
-        let yaw = buf.get_f32();
-        let pitch = buf.get_f32();
+        let x = buf.get_i32();
+        let y = buf.get_i32();
+        let z = buf.get_i32();
+        let yaw = buf.get_u8();
+        let pitch = buf.get_u8();
+        let head_yaw = buf.get_u8();
+        let metadata = EntityMetadata::decode(buf)?;
         Ok(Self {
             entity_id,
             player_uuid,
@@ -1035,65 +1052,71 @@ impl<'a> crate::Decode<'a> for SpawnPlayer {
             z,
             yaw,
             pitch,
+            head_yaw,
+            metadata,
         })
     }
 }
 
-/// Spawn Living Entity packet (0x02) - for mobs.
+/// Spawn Living Entity packet (0x02 / 0x24 in LCE - AddMobPacket).
+/// LCE format: entity_id (i16), entity_type (u8), x/y/z (i32 = pos * 32),
+/// yaw/pitch/head_yaw (u8, 0-255 = 0-360°), velocity (i16 = vel * 8000), metadata.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpawnLivingEntity {
     pub entity_id: i32,
     pub entity_uuid: Uuid,
-    pub entity_type: i32,
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub head_yaw: f32,
+    pub entity_type: u8,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub yaw: u8,
+    pub pitch: u8,
+    pub head_yaw: u8,
     pub velocity_x: i16,
     pub velocity_y: i16,
     pub velocity_z: i16,
+    pub metadata: EntityMetadata,
 }
 
 impl crate::Encode for SpawnLivingEntity {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
-        buf.put_i32(self.entity_id);
-        crate::write_uuid(buf, self.entity_uuid);
-        buf.put_i32(self.entity_type);
-        buf.put_f64(self.x);
-        buf.put_f64(self.y);
-        buf.put_f64(self.z);
-        buf.put_f32(self.yaw);
-        buf.put_f32(self.pitch);
-        buf.put_f32(self.head_yaw);
+        buf.put_i16(self.entity_id as i16);
+        buf.put_u8(self.entity_type);
+        buf.put_i32(self.x);
+        buf.put_i32(self.y);
+        buf.put_i32(self.z);
+        buf.put_u8(self.yaw);
+        buf.put_u8(self.pitch);
+        buf.put_u8(self.head_yaw);
         buf.put_i16(self.velocity_x);
         buf.put_i16(self.velocity_y);
         buf.put_i16(self.velocity_z);
+        self.metadata.encode(buf)?;
         Ok(())
     }
 }
 
 impl<'a> crate::Decode<'a> for SpawnLivingEntity {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 60 {
+        // Minimum: i16 + u8 + 3*i32 + 3*u8 + 3*i16 + metadata(min 5) = 2+1+12+3+6+5 = 29 bytes
+        if buf.remaining() < 29 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
-        let entity_id = buf.get_i32();
-        let entity_uuid = crate::read_uuid(buf)?;
-        let entity_type = buf.get_i32();
-        let x = buf.get_f64();
-        let y = buf.get_f64();
-        let z = buf.get_f64();
-        let yaw = buf.get_f32();
-        let pitch = buf.get_f32();
-        let head_yaw = buf.get_f32();
+        let entity_id = buf.get_i16() as i32;
+        let entity_type = buf.get_u8();
+        let x = buf.get_i32();
+        let y = buf.get_i32();
+        let z = buf.get_i32();
+        let yaw = buf.get_u8();
+        let pitch = buf.get_u8();
+        let head_yaw = buf.get_u8();
         let velocity_x = buf.get_i16();
         let velocity_y = buf.get_i16();
         let velocity_z = buf.get_i16();
+        let metadata = EntityMetadata::decode(buf)?;
         Ok(Self {
             entity_id,
-            entity_uuid,
+            entity_uuid: Uuid::nil(), // UUID not in LCE AddMobPacket
             entity_type,
             x,
             y,
@@ -1104,6 +1127,7 @@ impl<'a> crate::Decode<'a> for SpawnLivingEntity {
             velocity_x,
             velocity_y,
             velocity_z,
+            metadata,
         })
     }
 }
@@ -1354,22 +1378,24 @@ impl<'a> crate::Decode<'a> for EntityStatusPacket {
     }
 }
 
-/// Entity Relative Move packet (0x07).
+/// Entity Relative Move packet (0x07 / 0x31 in LCE).
+/// LCE uses i16 entity ID and i8 deltas (position * 32, clamped to i8 range).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityRelativeMove {
     pub entity_id: i32,
-    pub delta_x: i16,
-    pub delta_y: i16,
-    pub delta_z: i16,
+    pub delta_x: i8,
+    pub delta_y: i8,
+    pub delta_z: i8,
     pub on_ground: bool,
 }
 
 impl crate::Encode for EntityRelativeMove {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
-        buf.put_i32(self.entity_id);
-        buf.put_i16(self.delta_x);
-        buf.put_i16(self.delta_y);
-        buf.put_i16(self.delta_z);
+        // LCE uses i16 for entity ID in movement packets
+        buf.put_i16(self.entity_id as i16);
+        buf.put_i8(self.delta_x);
+        buf.put_i8(self.delta_y);
+        buf.put_i8(self.delta_z);
         buf.put_u8(self.on_ground as u8);
         Ok(())
     }
@@ -1377,13 +1403,14 @@ impl crate::Encode for EntityRelativeMove {
 
 impl<'a> crate::Decode<'a> for EntityRelativeMove {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 11 {
+        // i16 entity_id + 3*i8 deltas + u8 on_ground = 2 + 3 + 1 = 6 bytes minimum
+        if buf.remaining() < 6 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
-        let entity_id = buf.get_i32();
-        let delta_x = buf.get_i16();
-        let delta_y = buf.get_i16();
-        let delta_z = buf.get_i16();
+        let entity_id = buf.get_i16() as i32;
+        let delta_x = buf.get_i8();
+        let delta_y = buf.get_i8();
+        let delta_z = buf.get_i8();
         let on_ground = buf.get_u8() != 0;
         Ok(Self {
             entity_id,
@@ -1395,20 +1422,21 @@ impl<'a> crate::Decode<'a> for EntityRelativeMove {
     }
 }
 
-/// Entity Look packet (0x08).
+/// Entity Look packet (0x08 / 0x32 in LCE).
+/// LCE uses i16 entity ID and u8 rotation angles (0-255 = 0-360°).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityLook {
     pub entity_id: i32,
-    pub yaw: f32,
-    pub pitch: f32,
+    pub yaw: u8,
+    pub pitch: u8,
     pub on_ground: bool,
 }
 
 impl crate::Encode for EntityLook {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
-        buf.put_i32(self.entity_id);
-        buf.put_f32(self.yaw);
-        buf.put_f32(self.pitch);
+        buf.put_i16(self.entity_id as i16);
+        buf.put_u8(self.yaw);
+        buf.put_u8(self.pitch);
         buf.put_u8(self.on_ground as u8);
         Ok(())
     }
@@ -1416,12 +1444,13 @@ impl crate::Encode for EntityLook {
 
 impl<'a> crate::Decode<'a> for EntityLook {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 13 {
+        // i16 entity_id + u8 yaw + u8 pitch + u8 on_ground = 2 + 1 + 1 + 1 = 5 bytes minimum
+        if buf.remaining() < 5 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
-        let entity_id = buf.get_i32();
-        let yaw = buf.get_f32();
-        let pitch = buf.get_f32();
+        let entity_id = buf.get_i16() as i32;
+        let yaw = buf.get_u8();
+        let pitch = buf.get_u8();
         let on_ground = buf.get_u8() != 0;
         Ok(Self {
             entity_id,
@@ -1432,26 +1461,27 @@ impl<'a> crate::Decode<'a> for EntityLook {
     }
 }
 
-/// Entity Look and Relative Move packet (0x09).
+/// Entity Look and Relative Move packet (0x09 / 0x33 in LCE).
+/// LCE uses i16 entity ID, i8 deltas, and u8 rotation angles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityLookAndRelativeMove {
     pub entity_id: i32,
-    pub delta_x: i16,
-    pub delta_y: i16,
-    pub delta_z: i16,
-    pub yaw: f32,
-    pub pitch: f32,
+    pub delta_x: i8,
+    pub delta_y: i8,
+    pub delta_z: i8,
+    pub yaw: u8,
+    pub pitch: u8,
     pub on_ground: bool,
 }
 
 impl crate::Encode for EntityLookAndRelativeMove {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
-        buf.put_i32(self.entity_id);
-        buf.put_i16(self.delta_x);
-        buf.put_i16(self.delta_y);
-        buf.put_i16(self.delta_z);
-        buf.put_f32(self.yaw);
-        buf.put_f32(self.pitch);
+        buf.put_i16(self.entity_id as i16);
+        buf.put_i8(self.delta_x);
+        buf.put_i8(self.delta_y);
+        buf.put_i8(self.delta_z);
+        buf.put_u8(self.yaw);
+        buf.put_u8(self.pitch);
         buf.put_u8(self.on_ground as u8);
         Ok(())
     }
@@ -1459,15 +1489,16 @@ impl crate::Encode for EntityLookAndRelativeMove {
 
 impl<'a> crate::Decode<'a> for EntityLookAndRelativeMove {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 19 {
+        // i16 entity_id + 3*i8 deltas + 2*u8 rotation + u8 on_ground = 2 + 3 + 2 + 1 = 8 bytes minimum
+        if buf.remaining() < 8 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
-        let entity_id = buf.get_i32();
-        let delta_x = buf.get_i16();
-        let delta_y = buf.get_i16();
-        let delta_z = buf.get_i16();
-        let yaw = buf.get_f32();
-        let pitch = buf.get_f32();
+        let entity_id = buf.get_i16() as i32;
+        let delta_x = buf.get_i8();
+        let delta_y = buf.get_i8();
+        let delta_z = buf.get_i8();
+        let yaw = buf.get_u8();
+        let pitch = buf.get_u8();
         let on_ground = buf.get_u8() != 0;
         Ok(Self {
             entity_id,
@@ -1481,26 +1512,29 @@ impl<'a> crate::Decode<'a> for EntityLookAndRelativeMove {
     }
 }
 
-/// Entity Teleport packet (0x0A).
+/// Entity Teleport packet (0x0A / 0x34 in LCE).
+/// LCE uses i16 entity ID, i32 fixed-point coordinates (position * 32), and u8 rotation angles.
+/// For standard worlds (non-LARGE_WORLDS), coordinates are i16.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityTeleport {
     pub entity_id: i32,
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub yaw: f32,
-    pub pitch: f32,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub yaw: u8,
+    pub pitch: u8,
     pub on_ground: bool,
 }
 
 impl crate::Encode for EntityTeleport {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
-        buf.put_i32(self.entity_id);
-        buf.put_f64(self.x);
-        buf.put_f64(self.y);
-        buf.put_f64(self.z);
-        buf.put_f32(self.yaw);
-        buf.put_f32(self.pitch);
+        buf.put_i16(self.entity_id as i16);
+        // Use i32 for coordinates (LARGE_WORLDS format)
+        buf.put_i32(self.x);
+        buf.put_i32(self.y);
+        buf.put_i32(self.z);
+        buf.put_u8(self.yaw);
+        buf.put_u8(self.pitch);
         buf.put_u8(self.on_ground as u8);
         Ok(())
     }
@@ -1508,15 +1542,16 @@ impl crate::Encode for EntityTeleport {
 
 impl<'a> crate::Decode<'a> for EntityTeleport {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 37 {
+        // i16 entity_id + 3*i32 coords + 2*u8 rotation + u8 on_ground = 2 + 12 + 2 + 1 = 17 bytes minimum
+        if buf.remaining() < 17 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
-        let entity_id = buf.get_i32();
-        let x = buf.get_f64();
-        let y = buf.get_f64();
-        let z = buf.get_f64();
-        let yaw = buf.get_f32();
-        let pitch = buf.get_f32();
+        let entity_id = buf.get_i16() as i32;
+        let x = buf.get_i32();
+        let y = buf.get_i32();
+        let z = buf.get_i32();
+        let yaw = buf.get_u8();
+        let pitch = buf.get_u8();
         let on_ground = buf.get_u8() != 0;
         Ok(Self {
             entity_id,
@@ -1530,8 +1565,11 @@ impl<'a> crate::Decode<'a> for EntityTeleport {
     }
 }
 
-/// Entity Velocity packet (0x1E / 0x28 in LCE).
-/// Velocity components are encoded as i32 = velocity * 8000.0 (clamped to ±3.9).
+/// Entity Velocity packet (0x1E / 0x28 in LCE - SetEntityMotionPacket).
+/// LCE encoding: entity ID (i16 with flag bit 0x0800 for byte encoding), velocity components.
+/// Velocity = value / 8000.0, clamped to ±3.9.
+/// If all components fit in i8 * 16, uses byte encoding (entity_id | 0x0800, then 3 bytes).
+/// Otherwise uses short encoding (entity_id, then 3 i16).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityVelocity {
     pub entity_id: i32,
@@ -1542,23 +1580,67 @@ pub struct EntityVelocity {
 
 impl crate::Encode for EntityVelocity {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
-        buf.put_i32(self.entity_id);
-        buf.put_i32(self.velocity_x);
-        buf.put_i32(self.velocity_y);
-        buf.put_i32(self.velocity_z);
+        // Clamp velocity to ±3.9 and convert to i16 (value * 8000)
+        const MAX_VEL: f64 = 3.9;
+        let vx = (self.velocity_x as f64 / 8000.0).clamp(-MAX_VEL, MAX_VEL) * 8000.0;
+        let vy = (self.velocity_y as f64 / 8000.0).clamp(-MAX_VEL, MAX_VEL) * 8000.0;
+        let vz = (self.velocity_z as f64 / 8000.0).clamp(-MAX_VEL, MAX_VEL) * 8000.0;
+
+        let vx_i16 = vx.round() as i16;
+        let vy_i16 = vy.round() as i16;
+        let vz_i16 = vz.round() as i16;
+
+        // Check if we can use byte encoding (value * 16 fits in i8)
+        let use_bytes = vx_i16 >= -128 * 16
+            && vx_i16 < 128 * 16
+            && vy_i16 >= -128 * 16
+            && vy_i16 < 128 * 16
+            && vz_i16 >= -128 * 16
+            && vz_i16 < 128 * 16;
+
+        let entity_id = self.entity_id as i16;
+        if use_bytes {
+            buf.put_i16(entity_id | 0x0800);
+            buf.put_i8((vx_i16 / 16) as i8);
+            buf.put_i8((vy_i16 / 16) as i8);
+            buf.put_i8((vz_i16 / 16) as i8);
+        } else {
+            buf.put_i16(entity_id);
+            buf.put_i16(vx_i16);
+            buf.put_i16(vy_i16);
+            buf.put_i16(vz_i16);
+        }
         Ok(())
     }
 }
 
 impl<'a> crate::Decode<'a> for EntityVelocity {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 16 {
+        if buf.remaining() < 2 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
-        let entity_id = buf.get_i32();
-        let velocity_x = buf.get_i32();
-        let velocity_y = buf.get_i32();
-        let velocity_z = buf.get_i32();
+        let id_and_flag = buf.get_i16();
+        let entity_id = (id_and_flag & 0x07FF) as i32;
+        let use_bytes = (id_and_flag & 0x0800) != 0;
+
+        let (velocity_x, velocity_y, velocity_z) = if use_bytes {
+            if buf.remaining() < 3 {
+                return Err(crate::ProtocolError::UnexpectedEof);
+            }
+            let vx = buf.get_i8() as i32 * 16;
+            let vy = buf.get_i8() as i32 * 16;
+            let vz = buf.get_i8() as i32 * 16;
+            (vx, vy, vz)
+        } else {
+            if buf.remaining() < 6 {
+                return Err(crate::ProtocolError::UnexpectedEof);
+            }
+            let vx = buf.get_i16() as i32;
+            let vy = buf.get_i16() as i32;
+            let vz = buf.get_i16() as i32;
+            (vx, vy, vz)
+        };
+
         Ok(Self {
             entity_id,
             velocity_x,
@@ -1568,28 +1650,29 @@ impl<'a> crate::Decode<'a> for EntityVelocity {
     }
 }
 
-/// Entity Head Rotation packet (0x0B).
+/// Entity Head Rotation packet (0x0B / 0x2F in LCE - RotateHeadPacket).
+/// LCE uses i32 entity ID and u8 head yaw (0-255 = 0-360°).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityHeadRotation {
     pub entity_id: i32,
-    pub head_yaw: f32,
+    pub head_yaw: u8,
 }
 
 impl crate::Encode for EntityHeadRotation {
     fn encode(&self, buf: &mut bytes::BytesMut) -> Result<(), crate::ProtocolError> {
         buf.put_i32(self.entity_id);
-        buf.put_f32(self.head_yaw);
+        buf.put_u8(self.head_yaw);
         Ok(())
     }
 }
 
 impl<'a> crate::Decode<'a> for EntityHeadRotation {
     fn decode(buf: &mut bytes::BytesMut) -> Result<Self, crate::ProtocolError> {
-        if buf.remaining() < 8 {
+        if buf.remaining() < 5 {
             return Err(crate::ProtocolError::UnexpectedEof);
         }
         let entity_id = buf.get_i32();
-        let head_yaw = buf.get_f32();
+        let head_yaw = buf.get_u8();
         Ok(Self {
             entity_id,
             head_yaw,
@@ -1696,33 +1779,45 @@ impl<'a> crate::Decode<'a> for EntityMetadata {
             }
             let data_type = match EntityMetadataType::from_u8(buf.get_u8()) {
                 Some(t) => t,
-                None => return Err(crate::ProtocolError::DecodeFailed("invalid metadata type".into())),
+                None => {
+                    return Err(crate::ProtocolError::DecodeFailed(
+                        "invalid metadata type".into(),
+                    ));
+                }
             };
             let data = match data_type {
                 EntityMetadataType::Byte => {
-                    if buf.remaining() < 1 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    if buf.remaining() < 1 {
+                        return Err(crate::ProtocolError::UnexpectedEof);
+                    }
                     EntityMetadataValue::Byte(buf.get_i8())
                 }
                 EntityMetadataType::Short => {
-                    if buf.remaining() < 2 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    if buf.remaining() < 2 {
+                        return Err(crate::ProtocolError::UnexpectedEof);
+                    }
                     EntityMetadataValue::Short(buf.get_i16())
                 }
                 EntityMetadataType::Int => {
-                    if buf.remaining() < 4 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    if buf.remaining() < 4 {
+                        return Err(crate::ProtocolError::UnexpectedEof);
+                    }
                     EntityMetadataValue::Int(buf.get_i32())
                 }
                 EntityMetadataType::Float => {
-                    if buf.remaining() < 4 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    if buf.remaining() < 4 {
+                        return Err(crate::ProtocolError::UnexpectedEof);
+                    }
                     EntityMetadataValue::Float(buf.get_f32())
                 }
-                EntityMetadataType::String => {
-                    EntityMetadataValue::String(crate::read_string(buf)?)
-                }
+                EntityMetadataType::String => EntityMetadataValue::String(crate::read_string(buf)?),
                 EntityMetadataType::Slot => {
                     EntityMetadataValue::Slot(crate::play::ItemStack::decode(buf)?)
                 }
                 EntityMetadataType::Position => {
-                    if buf.remaining() < 12 { return Err(crate::ProtocolError::UnexpectedEof); }
+                    if buf.remaining() < 12 {
+                        return Err(crate::ProtocolError::UnexpectedEof);
+                    }
                     EntityMetadataValue::Position {
                         x: buf.get_i32(),
                         y: buf.get_i32(),
@@ -1730,9 +1825,16 @@ impl<'a> crate::Decode<'a> for EntityMetadata {
                     }
                 }
             };
-            metadata.push(EntityMetadataEntry { index, data_type, data });
+            metadata.push(EntityMetadataEntry {
+                index,
+                data_type,
+                data,
+            });
         }
-        Ok(Self { entity_id, metadata })
+        Ok(Self {
+            entity_id,
+            metadata,
+        })
     }
 }
 

@@ -27,6 +27,7 @@ use mclre_ui::{
 use mclre_worldgen::create_generator;
 use wgpu::Device;
 
+mod replicated_entities;
 mod ui_renderer;
 use mclre_world::{ChunkColumn, ChunkPos, ChunkSection, LocalPos, WorldSizePreset};
 use mclre_worldgen::ChunkData;
@@ -432,6 +433,8 @@ pub struct Client {
     pending_world_settings: Option<WorldCreationSettings>,
     /// Test entities for entity rendering verification.
     test_entities: Vec<GpuEntity>,
+    /// Replicated entity store for network entities.
+    replicated_entities: Arc<replicated_entities::ReplicatedEntityStore>,
 }
 
 impl Client {
@@ -483,6 +486,7 @@ impl Client {
             frame_count: 0,
             pending_world_settings: None,
             test_entities: Vec::new(),
+            replicated_entities: Arc::new(replicated_entities::ReplicatedEntityStore::new()),
         })
     }
 
@@ -1398,6 +1402,12 @@ impl Client {
                             input.end_frame();
                         }
 
+                        // Process incoming network packets
+                        client.process_network_packets();
+
+                        // Advance replicated entity store tick
+                        client.replicated_entities.next_tick();
+
                         // Fixed timestep simulation
                         while accumulator >= fixed_dt {
                             // Fixed update (20 TPS)
@@ -1476,6 +1486,204 @@ impl Client {
         const GROUND_EYE_Y: f32 = 65.62;
         if pos.y > GROUND_EYE_Y {
             pos.y = (pos.y - 0.08 * dt_secs).max(GROUND_EYE_Y);
+        }
+    }
+
+    /// Process incoming network packets for all player transports.
+    fn process_network_packets(&self) {
+        use bytes::BytesMut;
+        use mclre_protocol::play::{
+            EntityAnimationPacket, EntityAnimationStatePacket, EntityHeadRotation, EntityLook,
+            EntityLookAndRelativeMove, EntityMetadata, EntityRelativeMove, EntityStatusPacket,
+            EntityTeleport, EntityVelocity, RemoveEntity, SpawnEntity, SpawnLivingEntity,
+            SpawnPlayer,
+        };
+        use mclre_protocol::{Decode, ProtocolError};
+
+        // Process packets for each player's transport
+        for (player_index, transport_opt) in self.network_transports.iter().enumerate() {
+            if let Some(transport) = transport_opt {
+                loop {
+                    match transport.try_recv() {
+                        Ok(Some(buf)) => {
+                            let original_buf = buf.clone();
+                            let mut decode_buf = buf;
+                            // Try to decode as various play-state packets
+                            // We try each packet type until one succeeds
+                            if let Ok(packet) = SpawnLivingEntity::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.add_spawn_living(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.entity_uuid,
+                                    mclre_core::EntityType::from_u32(packet.entity_type as u32)
+                                        .unwrap_or(mclre_core::EntityType::Zombie),
+                                    packet.x,
+                                    packet.y,
+                                    packet.z,
+                                    packet.yaw,
+                                    packet.pitch,
+                                    packet.head_yaw,
+                                    packet.velocity_x,
+                                    packet.velocity_y,
+                                    packet.velocity_z,
+                                    packet.metadata,
+                                );
+                                continue;
+                            }
+
+                            // Reset buffer for next attempt
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = SpawnPlayer::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.add_spawn_player(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.player_uuid,
+                                    packet.x,
+                                    packet.y,
+                                    packet.z,
+                                    packet.yaw,
+                                    packet.pitch,
+                                    packet.head_yaw,
+                                    packet.metadata,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = SpawnEntity::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.add_spawn_living(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.entity_uuid,
+                                    mclre_core::EntityType::from_u32(packet.entity_type as u32)
+                                        .unwrap_or(mclre_core::EntityType::Zombie),
+                                    packet.x,
+                                    packet.y,
+                                    packet.z,
+                                    packet.yaw,
+                                    packet.pitch,
+                                    packet.head_yaw,
+                                    packet.velocity_x,
+                                    packet.velocity_y,
+                                    packet.velocity_z,
+                                    packet.metadata,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = EntityRelativeMove::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.apply_relative_move(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.delta_x,
+                                    packet.delta_y,
+                                    packet.delta_z,
+                                    packet.on_ground,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = EntityLook::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.apply_look(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.yaw,
+                                    packet.pitch,
+                                    packet.on_ground,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = EntityLookAndRelativeMove::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.apply_look_and_relative_move(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.delta_x,
+                                    packet.delta_y,
+                                    packet.delta_z,
+                                    packet.yaw,
+                                    packet.pitch,
+                                    packet.on_ground,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = EntityTeleport::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.apply_teleport(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.x,
+                                    packet.y,
+                                    packet.z,
+                                    packet.yaw,
+                                    packet.pitch,
+                                    packet.on_ground,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = EntityHeadRotation::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.apply_head_rotation(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.head_yaw,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = EntityVelocity::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.apply_velocity(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.velocity_x,
+                                    packet.velocity_y,
+                                    packet.velocity_z,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = EntityMetadata::decode(&mut decode_buf) {
+                                let _ = self.replicated_entities.apply_metadata(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet,
+                                );
+                                continue;
+                            }
+
+                            let mut decode_buf = original_buf.clone();
+                            if let Ok(packet) = RemoveEntity::decode(&mut decode_buf) {
+                                self.replicated_entities
+                                    .remove_entities(player_index, &packet.entity_ids);
+                                continue;
+                            }
+
+                            // Try other packet types (animation, status) - for now just ignore
+                            let _ = EntityAnimationPacket::decode(&mut original_buf.clone());
+                            let _ = EntityAnimationStatePacket::decode(&mut original_buf.clone());
+                            let _ = EntityStatusPacket::decode(&mut original_buf.clone());
+
+                            // If we get here, we couldn't decode the packet - just continue
+                            break;
+                        }
+                        Ok(None) => {
+                            // No more packets available
+                            break;
+                        }
+                        Err(e) => {
+                            eprintln!("Network receive error for player {}: {}", player_index, e);
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 }

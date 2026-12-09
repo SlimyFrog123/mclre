@@ -7,7 +7,7 @@
 
 ## 1. Current Status Snapshot
 
-- **Current Phase:** M7 Mobs & AI - **IN PROGRESS** (Natural spawning & mob spawners implemented)
+- **Current Phase:** M7 Mobs & AI - **IN PROGRESS** (Entity replication foundation complete)
 - **Completed Milestones:** M0-M13 all complete.
 - **M7 Mobs & AI - Progress:**
   - ✅ **Entity rendering pipeline complete** — EntityPipeline with dual bind groups (group 0: uniforms, group 1: resources) compiles and renders
@@ -26,7 +26,13 @@
   - ✅ **Natural mob spawning system IMPLEMENTED** — Per-player chunk polling (LCE-style center-out ring), mob caps (monster=70, creature=10, ambient=15, water=5), min/max spawn distance (24/128), valid surface checks (solid block below, air at position, air above, not in liquid), water spawn validation (deep/wide water), weighted random selection, group size limits
   - ✅ **Mob spawners (BaseMobSpawner) IMPLEMENTED** — Tile entity with NBT persistence, activation range (16 blocks), spawn delay (200-800 ticks), spawn count (4), spawn range (4 blocks), nearby entity limit (6), weighted spawn potentials, spin animation, NBT round-trip
   - ✅ **Tile entity lifecycle integrated** — TileEntityRegistry per chunk, tick integration via SimWorld, NBT serialization/deserialization, chunk load/store
-  - ⏳ Protocol packets (entity metadata, spawn/despawn, movement, animations)
+  - ✅ **Entity Replication Protocol (LCE-compatible)** — Server `replicate_entities()` with per-client `ClientEntityState` tracking; Client `ReplicatedEntityStore` with split-screen support; LCE wire format (i8 deltas, u8 angles, fixed-point positions, velocity ×8000)
+  - ✅ **Spawn lifecycle fixed** — Initializes last-known state from spawn packet; no redundant movement after spawn; teleport on i8 overflow; rotation wraparound handled
+  - ✅ **Movement packets implemented** — EntityRelativeMove (0x07), EntityLook (0x08), EntityLookAndRelativeMove (0x09), EntityTeleport (0x0A), EntityHeadRotation (0x0B), EntityVelocity (0x0E), EntityMetadata (0x0C), RemoveEntity
+  - ✅ **Client packet processing** — Network packet loop in client game loop; decodes all entity packet types; applies to per-player replicated entity store
+  - ✅ **Renderer integration** — Replicated entities rendered via GpuEntity through EntityPipeline; fallback box mesh for unmodeled types; local player not double-rendered
+  - ✅ **Per-client independent tracking** — Server maintains separate ClientEntityState per connected client; Client ReplicatedEntityStore keyed by player index
+  - ✅ **Metadata, velocity, status, animation integration** — Metadata tracked on spawn and updates; velocity changes sent; status/animation events routed through replication
   - ⏳ Mob-specific models and animations
   - ⏳ Parity tests against LCE reference
 - **M14 Tutorial World, Stats, Polish - Progress:**
@@ -80,20 +86,25 @@
    - ✅ All 5 presets create/save/reload cleanly (verified by existing tests)
    - ✅ Infinite world stress test (10k+ blocks, bounded memory) - PASSED (393,129 chunks in 1857s @ 211 chunks/sec)
 
-4. **M7 — Mobs & AI** (`PLAN.md` 4 M7): **IN PROGRESS** (Natural spawning & mob spawners implemented)
+4. **M7 — Mobs & AI** (`PLAN.md` 4 M7): **IN PROGRESS** (Entity replication foundation complete)
    - ✅ Entity rendering pipeline with dual bind groups
    - ✅ Test entities rendering (Zombie, Pig, Chicken box meshes)
    - ✅ AI system integrated (GoalSelectors, PathFinder, movement)
    - ✅ **Natural mob spawning system** — Per-player chunk polling (LCE center-out rings), mob caps, min/max spawn distance (24/128), valid surface checks, biome spawn tables, weighted selection, group size limits
    - ✅ **Mob spawners (BaseMobSpawner)** — Tile entity with NBT persistence, activation range (16), spawn delay (200-800), spawn count (4), spawn range (4), nearby entity limit (6), weighted potentials, spin animation
    - ✅ **Tile entity lifecycle** — TileEntityRegistry per chunk, tick integration, NBT persistence, chunk load/store
-   - ⏳ Protocol packets (entity metadata, spawn/despawn, movement, animations)
-   - ⏳ Mob-specific models and animations
+   - ✅ **Protocol packets (LCE wire format)** — Server `replicate_entities()` with per-client `ClientEntityState`; Client `ReplicatedEntityStore` with split-screen support; SpawnLivingEntity/SpawnPlayer with fixed-point positions, u8 angles, metadata; Movement: EntityRelativeMove (i8 deltas), EntityLook (u8 angles), EntityLookAndRelativeMove, EntityTeleport (i32 fixed-point), EntityHeadRotation (u8), EntityVelocity (LCE SetEntityMotionPacket encoding); Metadata: EntityMetadata (SynchedEntityData format); Removal: RemoveEntity
+   - ✅ **Spawn lifecycle fixed** — Initializes last-known state from spawn packet; no redundant movement after spawn; teleport on i8 overflow; rotation wraparound handled
+   - ✅ **Client packet processing** — Network packet loop in client game loop; decodes all entity packet types; applies to per-player replicated entity store
+   - ✅ **Renderer integration** — Replicated entities rendered via GpuEntity through EntityPipeline; fallback box mesh for unmodeled types; local player not double-rendered
+   - ✅ **Per-client independent tracking** — Server maintains separate ClientEntityState per connected client; Client ReplicatedEntityStore keyed by player index
+   - ✅ **Metadata, velocity, status, animation integration** — Metadata tracked on spawn and updates; velocity changes sent; status/animation events routed through replication
    - ✅ **Unit/integration tests** — 38 tests in `crates/sim/src/lib.rs` covering: no players/no spawning, ECS player enables spawning, multiple players no duplicate chunk processing, disconnected/dead/creative/spectator players no spawning, negative chunk coordinates, deterministic spawning same seed, spawner NBT round-trip, defaults, weighted potentials, delay countdown/reset, activation range, nearby entity limit, spawn count, custom NBT preservation, malformed NBT graceful handling, spin animation
 - ✅ **Reference documentation** — `docs/reference/spawning.md` (natural spawning + spawner constants, algorithms, NBT, determinism), `docs/reference/entities.md` (entity categories, types, properties, spawn conditions, NBT format, implementation mapping)
 - ✅ **Parity scenarios** — `parity/scenarios/entities/natural_spawning.yml` (10 scenarios: single player, no players, creative/spectator/dead players, multiple players deduplication, distance restrictions, determinism, biome-specific), `parity/scenarios/entities/mob_spawner.yml` (13 scenarios: NBT round-trip, defaults, activation range, outside range, delay countdown, delay reset, spawn count, nearby entity limit, weighted potentials, custom SpawnData NBT, malformed NBT, determinism, spin animation)
-- ⏳ Protocol packets (entity metadata, spawn/despawn, movement, animations)
+- ✅ **Entity protocol reference updated** — `docs/reference/entity-protocol.md` with LCE source citations, wire format details, MCLRE implementation mapping, discrepancies
 - ⏳ Mob-specific models and animations
+- ⏳ Parity tests against LCE reference
 
 5. **M14 — Tutorial World, Stats, Polish → v1.0** (`PLAN.md` 4 M14): **IN PROGRESS**
    - ✅ Tutorial world generator with 21 tutorial steps

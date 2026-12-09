@@ -162,6 +162,64 @@ impl EntityType {
         )
     }
 
+    /// Try to create an EntityType from a numeric ID (matching LCE reference).
+    /// Returns None if the ID is not recognized.
+    pub fn from_u32(id: u32) -> Option<Self> {
+        match id {
+            0 => Some(EntityType::Player),
+            1 => Some(EntityType::Chicken),
+            2 => Some(EntityType::Cow),
+            3 => Some(EntityType::Pig),
+            4 => Some(EntityType::Sheep),
+            5 => Some(EntityType::Wolf),
+            6 => Some(EntityType::Villager),
+            7 => Some(EntityType::Mooshroom),
+            8 => Some(EntityType::Squid),
+            9 => Some(EntityType::Bat),
+            10 => Some(EntityType::Zombie),
+            11 => Some(EntityType::Creeper),
+            12 => Some(EntityType::Skeleton),
+            13 => Some(EntityType::Spider),
+            14 => Some(EntityType::ZombiePigman),
+            15 => Some(EntityType::Slime),
+            16 => Some(EntityType::Enderman),
+            17 => Some(EntityType::Silverfish),
+            18 => Some(EntityType::CaveSpider),
+            19 => Some(EntityType::Ghast),
+            20 => Some(EntityType::MagmaCube),
+            21 => Some(EntityType::Blaze),
+            22 => Some(EntityType::WitherSkeleton),
+            23 => Some(EntityType::Witch),
+            24 => Some(EntityType::EnderDragon),
+            25 => Some(EntityType::Wither),
+            50 => Some(EntityType::Arrow),
+            51 => Some(EntityType::Snowball),
+            52 => Some(EntityType::Fireball),
+            53 => Some(EntityType::EnderPearl),
+            54 => Some(EntityType::Egg),
+            55 => Some(EntityType::EyeOfEnder),
+            56 => Some(EntityType::Potion),
+            57 => Some(EntityType::ExperienceBottle),
+            58 => Some(EntityType::FireworkRocket),
+            60 => Some(EntityType::Boat),
+            61 => Some(EntityType::Minecart),
+            62 => Some(EntityType::ChestMinecart),
+            63 => Some(EntityType::FurnaceMinecart),
+            64 => Some(EntityType::TNTMinecart),
+            65 => Some(EntityType::HopperMinecart),
+            70 => Some(EntityType::ItemEntity),
+            71 => Some(EntityType::ExperienceOrb),
+            72 => Some(EntityType::LightningBolt),
+            73 => Some(EntityType::FallingBlock),
+            74 => Some(EntityType::ArmorStand),
+            75 => Some(EntityType::EndCrystal),
+            76 => Some(EntityType::LeashKnot),
+            77 => Some(EntityType::Painting),
+            78 => Some(EntityType::ItemFrame),
+            _ => None,
+        }
+    }
+
     /// Get the collision width of this entity type
     pub fn get_width(self) -> f32 {
         match self {

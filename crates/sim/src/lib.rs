@@ -500,7 +500,12 @@ impl SimWorld {
 
     /// Get snapshots of all entities for network replication.
     /// Returns entity snapshots and player snapshots.
-    pub fn get_snapshots(&mut self) -> (Vec<crate::entity::EntitySnapshot>, Vec<crate::entity::PlayerSnapshot>) {
+    pub fn get_snapshots(
+        &mut self,
+    ) -> (
+        Vec<crate::entity::EntitySnapshot>,
+        Vec<crate::entity::PlayerSnapshot>,
+    ) {
         let mut entity_snapshots: Vec<crate::entity::EntitySnapshot> = Vec::new();
         let mut player_snapshots: Vec<crate::entity::PlayerSnapshot> = Vec::new();
 

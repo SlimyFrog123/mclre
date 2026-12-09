@@ -27,6 +27,7 @@ thiserror.workspace = true
 crossbeam-channel.workspace = true
 parking_lot.workspace = true
 bytes.workspace = true
+uuid = { workspace = true }
 pollster = "0.3"
 winit.workspace = true
 gilrs = "0.10"
