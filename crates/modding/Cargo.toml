@@ -17,7 +17,7 @@ mclre-protocol.workspace = true
 mclre-sim.workspace = true
 mclre-server.workspace = true
 mclre-content-vanilla.workspace = true
-wasmtime = { version = "24", features = ["component-model"] }
+wasmtime = { version = "36.0.24", features = ["cranelift", "component-model"] }
 semver.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true

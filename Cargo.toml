@@ -168,7 +168,8 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 tracing-appender = "0.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# patched to fix RUSTSEC-2026-0649, -0650
+serde_json = "1.0.157"
 toml = "0.8"
 uuid = { version = "1", features = ["v7", "v5", "v4"] }
 clap = { version = "4", features = ["derive"] }
@@ -183,18 +184,22 @@ image = { version = "0.25", default-features = false, features = ["rayon", "bmp"
 flate2 = "1"
 wgpu = { version = "23", features = ["wgsl"] }
 winit = { version = "0.30", features = [] }
+# patched to fix lru unsoundness (RUSTSEC-2026-0002, -0253)
 glyphon = { version = "0.7", features = [] }
 kira = { version = "0.12", features = [] }
 fastrand = "2"
 fastnbt = "2"
 gilrs = "0.10"
 tokio = { version = "1", features = ["rt", "macros", "time"] }
-wasmtime = { version = "24", features = ["cranelift", "component-model"] }
+# patched to fix RUSTSEC-2026-0086 through -0648
+wasmtime = { version = "36.0.24", features = ["cranelift", "component-model"] }
 semver = "1"
 futures = "0.3"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "5"
 tempfile = "3"
+# patched to fix yanked pin-project-lite 0.2.17
+pin-project-lite = "0.2.19"
 
 # Internal crates (added as needed, e.g. mclre-core.workspace = true)
 mclre-core = { path = "crates/core" }
@@ -215,3 +220,8 @@ mclre-assets = { path = "crates/assets" }
 mclre-identity = { path = "crates/identity" }
 mclre-mod-api = { path = "crates/mod-api" }
 mclre-modding = { path = "crates/modding" }
+
+[patch.crates-io]
+# Fix quick-xml vulnerability (RUSTSEC-2026-0194, -0195) in oxy-upnp-igd
+# Local copy with quick-xml updated to 0.41.0
+oxy-upnp-igd = { path = "patches/oxy-upnp-igd-fixed" }
