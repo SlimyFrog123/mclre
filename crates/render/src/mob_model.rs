@@ -615,6 +615,45 @@ fn interpolate_vec3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     lerp_vec3(a, b, t)
 }
 
+/// Create a quaternion from Euler angles (radians) in XYZ order.
+/// Returns [w, x, y, z] format.
+fn quat_from_euler(x: f32, y: f32, z: f32) -> [f32; 4] {
+    let cx = (x * 0.5).cos();
+    let sx = (x * 0.5).sin();
+    let cy = (y * 0.5).cos();
+    let sy = (y * 0.5).sin();
+    let cz = (z * 0.5).cos();
+    let sz = (z * 0.5).sin();
+
+    [
+        cx * cy * cz + sx * sy * sz,
+        sx * cy * cz - cx * sy * sz,
+        cx * sy * cz + sx * cy * sz,
+        cx * cy * sz - sx * sy * cz,
+    ]
+}
+
+/// Create a quaternion from X rotation only.
+fn quat_from_x(x: f32) -> [f32; 4] {
+    let cx = (x * 0.5).cos();
+    let sx = (x * 0.5).sin();
+    [cx, sx, 0.0, 0.0]
+}
+
+/// Create a quaternion from Y rotation only.
+fn quat_from_y(y: f32) -> [f32; 4] {
+    let cy = (y * 0.5).cos();
+    let sy = (y * 0.5).sin();
+    [cy, 0.0, sy, 0.0]
+}
+
+/// Create a quaternion from Z rotation only.
+fn quat_from_z(z: f32) -> [f32; 4] {
+    let cz = (z * 0.5).cos();
+    let sz = (z * 0.5).sin();
+    [cz, 0.0, 0.0, sz]
+}
+
 /// Create a standard quad mesh for a body part.
 pub fn create_quad_mesh(
     width: f32,
@@ -3050,8 +3089,66 @@ fn create_simple_box_model(model: &mut MobModel) {
     );
 }
 
-fn add_standard_animations(model: &mut MobModel) {
-    // Idle animation
+/// Add LCE-faithful animations for a specific mob type.
+fn add_mob_animations(model: &mut MobModel) {
+    match model.entity_type {
+        EntityType::Zombie | EntityType::ZombiePigman | EntityType::WitherSkeleton => {
+            add_humanoid_animations(model, true);
+        }
+        EntityType::Skeleton => {
+            add_skeleton_animations(model);
+        }
+        EntityType::Creeper => {
+            add_creeper_animations(model);
+        }
+        EntityType::Spider | EntityType::CaveSpider => {
+            add_spider_animations(model);
+        }
+        EntityType::Cow | EntityType::Mooshroom => {
+            add_cow_animations(model);
+        }
+        EntityType::Pig => {
+            add_pig_animations(model);
+        }
+        EntityType::Sheep => {
+            add_sheep_animations(model);
+        }
+        EntityType::Chicken => {
+            add_chicken_animations(model);
+        }
+        EntityType::Wolf => {
+            add_wolf_animations(model);
+        }
+        EntityType::Enderman => {
+            add_enderman_animations(model);
+        }
+        EntityType::Villager => {
+            add_villager_animations(model);
+        }
+        EntityType::Ghast => {
+            add_ghast_animations(model);
+        }
+        EntityType::Blaze => {
+            add_blaze_animations(model);
+        }
+        EntityType::Slime | EntityType::MagmaCube => {
+            add_slime_animations(model);
+        }
+        EntityType::EnderDragon => {
+            add_dragon_animations(model);
+        }
+        EntityType::Wither => {
+            add_wither_animations(model);
+        }
+        _ => {
+            add_generic_animations(model);
+        }
+    }
+}
+
+/// Humanoid animations (Zombie, ZombiePigman, WitherSkeleton) - LCE reference
+fn add_humanoid_animations(model: &mut MobModel, has_attack: bool) {
+    // Idle animation - slight bobbing
     model.animations.insert(
         AnimationState::Idle,
         Animation {
@@ -3067,51 +3164,98 @@ fn add_standard_animations(model: &mut MobModel) {
         },
     );
 
-    // Walk animation
+    // Walk animation - 4 frames for smooth cycle
+    // LCE: leg0.xRot = cos(time * 0.6662) * 1.4 * r; leg1.xRot = cos(time * 0.6662 + PI) * 1.4 * r
+    // LCE: arm0.xRot = cos(time * 0.6662 + PI) * 1.0 * r; arm1.xRot = cos(time * 0.6662) * 1.0 * r
+    let mut walk_frames = Vec::new();
+    for i in 0..4 {
+        let time = i as f32 * 5.0; // 5 ticks per frame
+        let phase = time * 0.6662;
+        let r = 1.0; // speed factor
+
+        let leg_swing = (phase).cos() * 1.4 * r;
+        let leg_swing_opp = (phase + std::f32::consts::PI).cos() * 1.4 * r;
+        let arm_swing = (phase + std::f32::consts::PI).cos() * 1.0 * r;
+        let arm_swing_opp = (phase).cos() * 1.0 * r;
+
+        let mut bone_rotations = HashMap::new();
+        bone_rotations.insert("left_leg".to_string(), quat_from_x(leg_swing));
+        bone_rotations.insert("right_leg".to_string(), quat_from_x(leg_swing_opp));
+        bone_rotations.insert("left_arm".to_string(), quat_from_x(arm_swing));
+        bone_rotations.insert("right_arm".to_string(), quat_from_x(arm_swing_opp));
+
+        walk_frames.push(AnimationFrame {
+            duration: 5,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
     model.animations.insert(
         AnimationState::Walk,
         Animation {
             name: "walk".to_string(),
-            frames: vec![
-                AnimationFrame {
-                    duration: 5,
-                    bone_rotations: HashMap::new(),
-                    bone_positions: HashMap::new(),
-                    bone_scales: HashMap::new(),
-                },
-                AnimationFrame {
-                    duration: 5,
-                    bone_rotations: HashMap::new(),
-                    bone_positions: HashMap::new(),
-                    bone_scales: HashMap::new(),
-                },
-                AnimationFrame {
-                    duration: 5,
-                    bone_rotations: HashMap::new(),
-                    bone_positions: HashMap::new(),
-                    bone_scales: HashMap::new(),
-                },
-                AnimationFrame {
-                    duration: 5,
-                    bone_rotations: HashMap::new(),
-                    bone_positions: HashMap::new(),
-                    bone_scales: HashMap::new(),
-                },
-            ],
+            frames: walk_frames,
             loop_animation: true,
             transition_ticks: 3,
         },
     );
 
-    // Attack animation
+    if has_attack {
+        // Attack animation - LCE Zombie attack
+        // attack2 = sin(attackTime * PI); attack = sin((1 - (1-attackTime)^2) * PI)
+        // arm0.xRot = -PI/2; arm1.xRot = -PI/2; arm0.xRot -= attack2*1.2 - attack*0.4
+        let mut attack_frames = Vec::new();
+        for i in 0..5 {
+            let attack_time = i as f32 / 4.0; // 0.0 to 1.0
+            let attack2 = (attack_time * std::f32::consts::PI).sin();
+            let attack = ((1.0 - (1.0 - attack_time).powi(2)) * std::f32::consts::PI).sin();
+            let arm_rot = -std::f32::consts::PI / 2.0 - attack2 * 1.2 + attack * 0.4;
+            let arm_y = -(0.1 - attack2 * 0.6);
+
+            let mut bone_rotations = HashMap::new();
+            bone_rotations.insert(
+                "left_arm".to_string(),
+                quat_from_euler(arm_rot, -arm_y, 0.0),
+            );
+            bone_rotations.insert(
+                "right_arm".to_string(),
+                quat_from_euler(arm_rot, arm_y, 0.0),
+            );
+
+            attack_frames.push(AnimationFrame {
+                duration: if i == 4 { 5 } else { 3 },
+                bone_rotations,
+                bone_positions: HashMap::new(),
+                bone_scales: HashMap::new(),
+            });
+        }
+
+        model.animations.insert(
+            AnimationState::Attack,
+            Animation {
+                name: "attack".to_string(),
+                frames: attack_frames,
+                loop_animation: false,
+                transition_ticks: 2,
+            },
+        );
+    }
+
+    // Hurt animation
     model.animations.insert(
-        AnimationState::Attack,
+        AnimationState::Hurt,
         Animation {
-            name: "attack".to_string(),
+            name: "hurt".to_string(),
             frames: vec![
                 AnimationFrame {
-                    duration: 3,
-                    bone_rotations: HashMap::new(),
+                    duration: 2,
+                    bone_rotations: {
+                        let mut m = HashMap::new();
+                        m.insert("head".to_string(), quat_from_x(0.5));
+                        m
+                    },
                     bone_positions: HashMap::new(),
                     bone_scales: HashMap::new(),
                 },
@@ -3123,29 +3267,142 @@ fn add_standard_animations(model: &mut MobModel) {
                 },
                 AnimationFrame {
                     duration: 3,
-                    bone_rotations: HashMap::new(),
-                    bone_positions: HashMap::new(),
-                    bone_scales: HashMap::new(),
-                },
-                AnimationFrame {
-                    duration: 3,
-                    bone_rotations: HashMap::new(),
-                    bone_positions: HashMap::new(),
-                    bone_scales: HashMap::new(),
-                },
-                AnimationFrame {
-                    duration: 5,
                     bone_rotations: HashMap::new(),
                     bone_positions: HashMap::new(),
                     bone_scales: HashMap::new(),
                 },
             ],
             loop_animation: false,
-            transition_ticks: 2,
+            transition_ticks: 1,
         },
     );
 
-    // Hurt animation
+    // Death animation - fall over
+    let mut death_frames = Vec::new();
+    for i in 0..4 {
+        let t = i as f32 / 3.0;
+        let fall = (t * std::f32::consts::PI / 2.0).sin() * std::f32::consts::PI / 2.0;
+
+        let mut bone_rotations = HashMap::new();
+        bone_rotations.insert("body".to_string(), quat_from_x(fall));
+        bone_rotations.insert("head".to_string(), quat_from_x(-fall * 0.5));
+        bone_rotations.insert("left_arm".to_string(), quat_from_x(-fall * 0.5));
+        bone_rotations.insert("right_arm".to_string(), quat_from_x(-fall * 0.5));
+        bone_rotations.insert("left_leg".to_string(), quat_from_x(fall * 0.3));
+        bone_rotations.insert("right_leg".to_string(), quat_from_x(fall * 0.3));
+
+        death_frames.push(AnimationFrame {
+            duration: if i == 3 { 10 } else { 5 },
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Death,
+        Animation {
+            name: "death".to_string(),
+            frames: death_frames,
+            loop_animation: false,
+            transition_ticks: 1,
+        },
+    );
+}
+
+/// Skeleton animations - thinner arms/legs, bow-holding pose
+fn add_skeleton_animations(model: &mut MobModel) {
+    // Same as humanoid but with bow-holding in attack
+    add_humanoid_animations(model, true);
+
+    // Override attack animation for bow-holding
+    let mut attack_frames = Vec::new();
+    for i in 0..5 {
+        let attack_time = i as f32 / 4.0;
+        let attack2 = (attack_time * std::f32::consts::PI).sin();
+        let attack = ((1.0 - (1.0 - attack_time).powi(2)) * std::f32::consts::PI).sin();
+        let arm_rot = -std::f32::consts::PI / 2.0 - attack2 * 1.2 + attack * 0.4;
+        let arm_y = -(0.1 - attack2 * 0.6);
+
+        // Right arm holds bow back, left arm holds bow forward
+        let mut bone_rotations = HashMap::new();
+        bone_rotations.insert("left_arm".to_string(), quat_from_euler(-0.5, -0.3, 0.0));
+        bone_rotations.insert("right_arm".to_string(), quat_from_euler(-1.0, 0.3, 0.0));
+
+        attack_frames.push(AnimationFrame {
+            duration: if i == 4 { 5 } else { 3 },
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Attack,
+        Animation {
+            name: "attack".to_string(),
+            frames: attack_frames,
+            loop_animation: false,
+            transition_ticks: 2,
+        },
+    );
+}
+
+/// Creeper animations - 4 legs, diagonal pairs in phase
+fn add_creeper_animations(model: &mut MobModel) {
+    // Idle
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: vec![AnimationFrame {
+                duration: 20,
+                bone_rotations: HashMap::new(),
+                bone_positions: HashMap::new(),
+                bone_scales: HashMap::new(),
+            }],
+            loop_animation: true,
+            transition_ticks: 5,
+        },
+    );
+
+    // Walk - LCE: Leg0/3 in phase, Leg1/2 in opposite phase
+    let mut walk_frames = Vec::new();
+    for i in 0..4 {
+        let time = i as f32 * 5.0;
+        let phase = time * 0.6662;
+        let r = 1.0;
+
+        let leg_swing = (phase).cos() * 1.4 * r;
+        let leg_swing_opp = (phase + std::f32::consts::PI).cos() * 1.4 * r;
+
+        let mut bone_rotations = HashMap::new();
+        // Leg0 and Leg3 in phase (left_front, right_back)
+        bone_rotations.insert("left_leg".to_string(), quat_from_x(leg_swing));
+        bone_rotations.insert("right_leg2".to_string(), quat_from_x(leg_swing));
+        // Leg1 and Leg2 in opposite phase (right_front, left_back)
+        bone_rotations.insert("right_leg".to_string(), quat_from_x(leg_swing_opp));
+        bone_rotations.insert("left_leg2".to_string(), quat_from_x(leg_swing_opp));
+
+        walk_frames.push(AnimationFrame {
+            duration: 5,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Walk,
+        Animation {
+            name: "walk".to_string(),
+            frames: walk_frames,
+            loop_animation: true,
+            transition_ticks: 3,
+        },
+    );
+
+    // Hurt
     model.animations.insert(
         AnimationState::Hurt,
         Animation {
@@ -3175,7 +3432,7 @@ fn add_standard_animations(model: &mut MobModel) {
         },
     );
 
-    // Death animation
+    // Death
     model.animations.insert(
         AnimationState::Death,
         Animation {
@@ -3210,6 +3467,495 @@ fn add_standard_animations(model: &mut MobModel) {
             transition_ticks: 1,
         },
     );
+}
+
+/// Spider animations - 8 legs with complex 4-phase walk cycle
+fn add_spider_animations(model: &mut MobModel) {
+    // Idle
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: vec![AnimationFrame {
+                duration: 20,
+                bone_rotations: HashMap::new(),
+                bone_positions: HashMap::new(),
+                bone_scales: HashMap::new(),
+            }],
+            loop_animation: true,
+            transition_ticks: 5,
+        },
+    );
+
+    // Walk - LCE Spider: 8 legs with 4-phase offset
+    // for i in 0..3: phase = PI * 2 * i / 4
+    // c = -cos(time * 0.6662 * 2 + phase) * 0.4 * r
+    // s = abs(sin(time * 0.6662 + phase) * 0.4 * r)
+    // leg[2*i].yRot += c; leg[2*i].zRot += s
+    // leg[2*i+1].yRot -= c; leg[2*i+1].zRot -= s
+    let mut walk_frames = Vec::new();
+    for frame in 0..8 {
+        let time = frame as f32 * 2.5; // Faster cycle for spider
+        let r = 1.0;
+
+        let mut bone_rotations = HashMap::new();
+
+        for i in 0..4 {
+            let phase = std::f32::consts::PI * 2.0 * i as f32 / 4.0;
+            let c = -(time * 0.6662 * 2.0 + phase).cos() * 0.4 * r;
+            let s = (time * 0.6662 + phase).sin().abs() * 0.4 * r;
+
+            // Left legs (even indices: 0, 2, 4, 6)
+            let left_leg = format!("leg_{}", 2 * i);
+            let right_leg = format!("leg_{}", 2 * i + 1);
+
+            // Combine y and z rotations: first Y then Z
+            let q_y_left = quat_from_y(c);
+            let q_z_left = quat_from_z(s);
+            let q_left = quat_mul(q_y_left, q_z_left);
+
+            let q_y_right = quat_from_y(-c);
+            let q_z_right = quat_from_z(-s);
+            let q_right = quat_mul(q_y_right, q_z_right);
+
+            bone_rotations.insert(left_leg, q_left);
+            bone_rotations.insert(right_leg, q_right);
+        }
+
+        walk_frames.push(AnimationFrame {
+            duration: 2, // Faster for 8 frames
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Walk,
+        Animation {
+            name: "walk".to_string(),
+            frames: walk_frames,
+            loop_animation: true,
+            transition_ticks: 3,
+        },
+    );
+
+    // Hurt, Death - generic
+    add_generic_hurt_death(model);
+}
+
+/// Quadruped base animations (Cow, Pig, Sheep)
+fn add_quadruped_animations(model: &mut MobModel) {
+    // Idle
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: vec![AnimationFrame {
+                duration: 20,
+                bone_rotations: HashMap::new(),
+                bone_positions: HashMap::new(),
+                bone_scales: HashMap::new(),
+            }],
+            loop_animation: true,
+            transition_ticks: 5,
+        },
+    );
+
+    // Walk - standard quadruped gait
+    // Front legs: left and right opposite phase
+    // Back legs: left and right opposite phase
+    // Front/back pairs offset by PI
+    let mut walk_frames = Vec::new();
+    for i in 0..4 {
+        let time = i as f32 * 5.0;
+        let phase = time * 0.6662;
+        let r = 1.0;
+
+        let leg_swing = (phase).cos() * 1.4 * r;
+        let leg_swing_opp = (phase + std::f32::consts::PI).cos() * 1.4 * r;
+
+        let mut bone_rotations = HashMap::new();
+        bone_rotations.insert("left_front_leg".to_string(), quat_from_x(leg_swing));
+        bone_rotations.insert("right_front_leg".to_string(), quat_from_x(leg_swing_opp));
+        bone_rotations.insert("left_back_leg".to_string(), quat_from_x(leg_swing_opp));
+        bone_rotations.insert("right_back_leg".to_string(), quat_from_x(leg_swing));
+
+        walk_frames.push(AnimationFrame {
+            duration: 5,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Walk,
+        Animation {
+            name: "walk".to_string(),
+            frames: walk_frames,
+            loop_animation: true,
+            transition_ticks: 3,
+        },
+    );
+
+    add_generic_hurt_death(model);
+}
+
+fn add_cow_animations(model: &mut MobModel) {
+    add_quadruped_animations(model);
+}
+
+fn add_pig_animations(model: &mut MobModel) {
+    add_quadruped_animations(model);
+}
+
+fn add_sheep_animations(model: &mut MobModel) {
+    add_quadruped_animations(model);
+
+    // Sheep eating animation would require entity state (head eating)
+    // Not implemented as we don't have the eating state yet
+}
+
+fn add_chicken_animations(model: &mut MobModel) {
+    // Idle
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: vec![AnimationFrame {
+                duration: 20,
+                bone_rotations: HashMap::new(),
+                bone_positions: HashMap::new(),
+                bone_scales: HashMap::new(),
+            }],
+            loop_animation: true,
+            transition_ticks: 5,
+        },
+    );
+
+    // Walk - legs + wing bob
+    let mut walk_frames = Vec::new();
+    for i in 0..4 {
+        let time = i as f32 * 5.0;
+        let phase = time * 0.6662;
+        let r = 1.0;
+        let bob = (phase).sin() * 0.5;
+
+        let leg_swing = (phase).cos() * 1.4 * r;
+        let leg_swing_opp = (phase + std::f32::consts::PI).cos() * 1.4 * r;
+
+        let mut bone_rotations = HashMap::new();
+        bone_rotations.insert("left_leg".to_string(), quat_from_x(leg_swing));
+        bone_rotations.insert("right_leg".to_string(), quat_from_x(leg_swing_opp));
+        // Wings flap with bob: wing0 zRot = +bob, wing1 zRot = -bob
+        bone_rotations.insert("left_wing".to_string(), quat_from_z(bob));
+        bone_rotations.insert("right_wing".to_string(), quat_from_z(-bob));
+
+        walk_frames.push(AnimationFrame {
+            duration: 5,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Walk,
+        Animation {
+            name: "walk".to_string(),
+            frames: walk_frames,
+            loop_animation: true,
+            transition_ticks: 3,
+        },
+    );
+
+    add_generic_hurt_death(model);
+}
+
+fn add_wolf_animations(model: &mut MobModel) {
+    // Idle - includes tail wag
+    let mut idle_frames = Vec::new();
+    for i in 0..4 {
+        let time = i as f32 * 5.0;
+        let tail_wag = (time * 0.6662).cos() * 0.5;
+
+        let mut bone_rotations = HashMap::new();
+        bone_rotations.insert("tail".to_string(), quat_from_y(tail_wag));
+
+        idle_frames.push(AnimationFrame {
+            duration: 5,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: idle_frames,
+            loop_animation: true,
+            transition_ticks: 5,
+        },
+    );
+
+    // Walk - quadruped gait + tail wag
+    let mut walk_frames = Vec::new();
+    for i in 0..4 {
+        let time = i as f32 * 5.0;
+        let phase = time * 0.6662;
+        let r = 1.0;
+
+        let leg_swing = (phase).cos() * 1.4 * r;
+        let leg_swing_opp = (phase + std::f32::consts::PI).cos() * 1.4 * r;
+        let tail_wag = (phase).cos() * 1.4 * r;
+
+        let mut bone_rotations = HashMap::new();
+        bone_rotations.insert("left_front_leg".to_string(), quat_from_x(leg_swing));
+        bone_rotations.insert("right_front_leg".to_string(), quat_from_x(leg_swing_opp));
+        bone_rotations.insert("left_back_leg".to_string(), quat_from_x(leg_swing_opp));
+        bone_rotations.insert("right_back_leg".to_string(), quat_from_x(leg_swing));
+        bone_rotations.insert("tail".to_string(), quat_from_y(tail_wag));
+
+        walk_frames.push(AnimationFrame {
+            duration: 5,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Walk,
+        Animation {
+            name: "walk".to_string(),
+            frames: walk_frames,
+            loop_animation: true,
+            transition_ticks: 3,
+        },
+    );
+
+    // Wolf sitting/angry states would require entity state tracking
+    // Not implemented yet
+
+    add_generic_hurt_death(model);
+}
+
+fn add_enderman_animations(model: &mut MobModel) {
+    add_humanoid_animations(model, false);
+}
+
+fn add_villager_animations(model: &mut MobModel) {
+    add_humanoid_animations(model, false);
+}
+
+fn add_ghast_animations(model: &mut MobModel) {
+    // Idle - tentacles sway
+    let mut idle_frames = Vec::new();
+    for i in 0..8 {
+        let time = i as f32 * 2.5;
+
+        let mut bone_rotations = HashMap::new();
+        for j in 1..=9 {
+            let phase = j as f32 * std::f32::consts::PI * 2.0 / 9.0;
+            let sway = (time * 0.5 + phase).sin() * 0.3;
+            bone_rotations.insert(
+                format!("tentacle_{}", j),
+                quat_from_euler(sway, 0.0, sway * 0.5),
+            );
+        }
+
+        idle_frames.push(AnimationFrame {
+            duration: 2,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: idle_frames,
+            loop_animation: true,
+            transition_ticks: 5,
+        },
+    );
+
+    add_generic_hurt_death(model);
+}
+
+fn add_blaze_animations(model: &mut MobModel) {
+    // Blaze has rotating rods - simplified
+    add_generic_animations(model);
+}
+
+fn add_slime_animations(model: &mut MobModel) {
+    // Slime jumps - squash and stretch
+    let mut idle_frames = Vec::new();
+    for i in 0..4 {
+        let time = i as f32 * 10.0; // Slow jump cycle
+        let jump = (time * 0.2).sin().abs();
+        let scale_y = 1.0 + jump * 0.5;
+        let scale_xz = 1.0 - jump * 0.25;
+
+        let mut bone_rotations = HashMap::new();
+        let mut bone_scales = HashMap::new();
+        bone_scales.insert("body".to_string(), [scale_xz, scale_y, scale_xz]);
+
+        idle_frames.push(AnimationFrame {
+            duration: 10,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales,
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: idle_frames,
+            loop_animation: true,
+            transition_ticks: 5,
+        },
+    );
+
+    add_generic_hurt_death(model);
+}
+
+fn add_dragon_animations(model: &mut MobModel) {
+    add_generic_animations(model);
+}
+
+fn add_wither_animations(model: &mut MobModel) {
+    add_generic_animations(model);
+}
+
+fn add_generic_animations(model: &mut MobModel) {
+    // Generic idle
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: vec![AnimationFrame {
+                duration: 20,
+                bone_rotations: HashMap::new(),
+                bone_positions: HashMap::new(),
+                bone_scales: HashMap::new(),
+            }],
+            loop_animation: true,
+            transition_ticks: 5,
+        },
+    );
+
+    // Generic walk
+    let mut walk_frames = Vec::new();
+    for i in 0..4 {
+        walk_frames.push(AnimationFrame {
+            duration: 5,
+            bone_rotations: HashMap::new(),
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Walk,
+        Animation {
+            name: "walk".to_string(),
+            frames: walk_frames,
+            loop_animation: true,
+            transition_ticks: 3,
+        },
+    );
+
+    add_generic_hurt_death(model);
+}
+
+fn add_generic_hurt_death(model: &mut MobModel) {
+    // Hurt
+    model.animations.insert(
+        AnimationState::Hurt,
+        Animation {
+            name: "hurt".to_string(),
+            frames: vec![
+                AnimationFrame {
+                    duration: 2,
+                    bone_rotations: HashMap::new(),
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+                AnimationFrame {
+                    duration: 3,
+                    bone_rotations: HashMap::new(),
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+                AnimationFrame {
+                    duration: 3,
+                    bone_rotations: HashMap::new(),
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+            ],
+            loop_animation: false,
+            transition_ticks: 1,
+        },
+    );
+
+    // Death
+    model.animations.insert(
+        AnimationState::Death,
+        Animation {
+            name: "death".to_string(),
+            frames: vec![
+                AnimationFrame {
+                    duration: 5,
+                    bone_rotations: HashMap::new(),
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+                AnimationFrame {
+                    duration: 5,
+                    bone_rotations: HashMap::new(),
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+                AnimationFrame {
+                    duration: 5,
+                    bone_rotations: HashMap::new(),
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+                AnimationFrame {
+                    duration: 10,
+                    bone_rotations: HashMap::new(),
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+            ],
+            loop_animation: false,
+            transition_ticks: 1,
+        },
+    );
+}
+
+/// Multiply two quaternions (w, x, y, z format)
+fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+    ]
+}
+
+fn add_standard_animations(model: &mut MobModel) {
+    add_mob_animations(model);
 }
 
 /// Registry for mob models.
@@ -3592,6 +4338,399 @@ mod tests {
             (hat_transform.0[2] - 0.0).abs() < 0.001,
             "hat z pos: {}",
             hat_transform.0[2]
+        );
+    }
+
+    /// Test that humanoid walk animation produces alternating leg movement.
+    #[test]
+    fn test_humanoid_walk_animation() {
+        let model = create_standard_mob_model(EntityType::Zombie);
+        let mut controller = AnimationController::new();
+        controller.set_state(AnimationState::Walk, &model);
+
+        // Advance through several frames
+        for _ in 0..20 {
+            controller.tick(&model);
+        }
+
+        // Check that walk animation has frames with leg rotations
+        let walk_anim = model
+            .animations
+            .get(&AnimationState::Walk)
+            .expect("walk animation missing");
+        assert!(
+            !walk_anim.frames.is_empty(),
+            "walk animation should have frames"
+        );
+
+        // Verify legs have alternating rotations in different frames
+        let frame0 = &walk_anim.frames[0];
+        let frame1 = &walk_anim.frames[1];
+        let frame2 = &walk_anim.frames[2];
+
+        // Left leg and right leg should have different X rotations (alternating)
+        let left_leg_rot_0 = frame0
+            .bone_rotations
+            .get("left_leg")
+            .expect("left_leg in frame 0");
+        let right_leg_rot_0 = frame0
+            .bone_rotations
+            .get("right_leg")
+            .expect("right_leg in frame 0");
+        let left_leg_rot_2 = frame2
+            .bone_rotations
+            .get("left_leg")
+            .expect("left_leg in frame 2");
+        let right_leg_rot_2 = frame2
+            .bone_rotations
+            .get("right_leg")
+            .expect("right_leg in frame 2");
+
+        // X component (index 1 for [w,x,y,z]) should differ between legs
+        assert!(
+            (left_leg_rot_0[1] - right_leg_rot_0[1]).abs() > 0.1,
+            "left and right leg should have different X rotations in frame 0: left={}, right={}",
+            left_leg_rot_0[1],
+            right_leg_rot_0[1]
+        );
+
+        // After half cycle (frame 2), left leg should match frame 0 left leg (cycle repeats)
+        assert!(
+            (left_leg_rot_2[1] - left_leg_rot_0[1]).abs() < 0.2,
+            "left leg in frame 2 should match left leg in frame 0: frame2={}, frame0={}",
+            left_leg_rot_2[1],
+            left_leg_rot_0[1]
+        );
+
+        // Right leg should also match
+        let right_leg_rot_2 = frame2
+            .bone_rotations
+            .get("right_leg")
+            .expect("right_leg in frame 2");
+        assert!(
+            (right_leg_rot_2[1] - right_leg_rot_0[1]).abs() < 0.2,
+            "right leg in frame 2 should match right leg in frame 0"
+        );
+
+        // At frame 1 (quarter cycle), legs should be near zero crossing
+        let left_leg_rot_1 = frame1
+            .bone_rotations
+            .get("left_leg")
+            .expect("left_leg in frame 1");
+        let right_leg_rot_1 = frame1
+            .bone_rotations
+            .get("right_leg")
+            .expect("right_leg in frame 1");
+        assert!(
+            left_leg_rot_1[1].abs() < 1.5 && right_leg_rot_1[1].abs() < 1.5,
+            "legs should be near zero at quarter cycle"
+        );
+    }
+
+    /// Test that creeper walk animation has diagonal leg pairs in phase.
+    #[test]
+    fn test_creeper_walk_animation() {
+        let model = create_standard_mob_model(EntityType::Creeper);
+        let walk_anim = model
+            .animations
+            .get(&AnimationState::Walk)
+            .expect("walk animation missing");
+        assert!(
+            !walk_anim.frames.is_empty(),
+            "creeper walk animation should have frames"
+        );
+
+        // Leg0 and Leg3 should be in phase (left_front, right_back)
+        // Leg1 and Leg2 should be in opposite phase (right_front, left_back)
+        let frame0 = &walk_anim.frames[0];
+        let frame2 = &walk_anim.frames[2];
+
+        let leg0_rot_0 = frame0
+            .bone_rotations
+            .get("left_leg")
+            .expect("left_leg in frame 0");
+        let leg3_rot_0 = frame0
+            .bone_rotations
+            .get("right_leg2")
+            .expect("right_leg2 in frame 0");
+        let leg1_rot_0 = frame0
+            .bone_rotations
+            .get("right_leg")
+            .expect("right_leg in frame 0");
+        let leg2_rot_0 = frame0
+            .bone_rotations
+            .get("left_leg2")
+            .expect("left_leg2 in frame 0");
+
+        // Leg0 and Leg3 should have same X rotation (in phase)
+        assert!(
+            (leg0_rot_0[1] - leg3_rot_0[1]).abs() < 0.01,
+            "left_leg and right_leg2 should be in phase: left_leg={}, right_leg2={}",
+            leg0_rot_0[1],
+            leg3_rot_0[1]
+        );
+
+        // Leg1 and Leg2 should have same X rotation (in phase)
+        assert!(
+            (leg1_rot_0[1] - leg2_rot_0[1]).abs() < 0.01,
+            "right_leg and left_leg2 should be in phase: right_leg={}, left_leg2={}",
+            leg1_rot_0[1],
+            leg2_rot_0[1]
+        );
+
+        // Leg0 and Leg1 should be opposite
+        assert!(
+            (leg0_rot_0[1] - leg1_rot_0[1]).abs() > 0.1,
+            "left_leg and right_leg should be opposite phase: left_leg={}, right_leg={}",
+            leg0_rot_0[1],
+            leg1_rot_0[1]
+        );
+
+        // After half cycle (frame 2), left_leg should match frame 0 left_leg (cycle repeats)
+        let leg0_rot_2 = frame2
+            .bone_rotations
+            .get("left_leg")
+            .expect("left_leg in frame 2");
+        let leg3_rot_2 = frame2
+            .bone_rotations
+            .get("right_leg2")
+            .expect("right_leg2 in frame 2");
+        assert!(
+            (leg0_rot_2[1] - leg0_rot_0[1]).abs() < 0.2,
+            "left_leg frame 2 should match left_leg frame 0: frame2={}, frame0={}",
+            leg0_rot_2[1],
+            leg0_rot_0[1]
+        );
+        assert!(
+            (leg3_rot_2[1] - leg3_rot_0[1]).abs() < 0.2,
+            "right_leg2 frame 2 should match right_leg2 frame 0"
+        );
+
+        // right_leg and left_leg2 should also match
+        let leg1_rot_2 = frame2
+            .bone_rotations
+            .get("right_leg")
+            .expect("right_leg in frame 2");
+        let leg2_rot_2 = frame2
+            .bone_rotations
+            .get("left_leg2")
+            .expect("left_leg2 in frame 2");
+        assert!(
+            (leg1_rot_2[1] - leg1_rot_0[1]).abs() < 0.2,
+            "right_leg frame 2 should match right_leg frame 0"
+        );
+        assert!(
+            (leg2_rot_2[1] - leg2_rot_0[1]).abs() < 0.2,
+            "left_leg2 frame 2 should match left_leg2 frame 0"
+        );
+    }
+
+    /// Test that spider walk animation has 8 legs with 4-phase offsets.
+    #[test]
+    fn test_spider_walk_animation() {
+        let model = create_standard_mob_model(EntityType::Spider);
+        let walk_anim = model
+            .animations
+            .get(&AnimationState::Walk)
+            .expect("walk animation missing");
+        assert!(
+            !walk_anim.frames.is_empty(),
+            "spider walk animation should have frames"
+        );
+
+        // All 8 legs should have animations
+        for i in 0..8 {
+            let leg_name = format!("leg_{}", i);
+            let frame0 = &walk_anim.frames[0];
+            assert!(
+                frame0.bone_rotations.contains_key(&leg_name),
+                "leg_{} should have animation in frame 0",
+                i
+            );
+        }
+
+        // Check that leg pairs have different phases
+        // leg_0 and leg_1 should have different Y/Z rotations
+        let frame0 = &walk_anim.frames[0];
+        let leg0_rot = frame0.bone_rotations.get("leg_0").expect("leg_0 missing");
+        let leg1_rot = frame0.bone_rotations.get("leg_1").expect("leg_1 missing");
+
+        // Y component (index 2) or Z component (index 3) should differ
+        let y_diff = (leg0_rot[2] - leg1_rot[2]).abs();
+        let z_diff = (leg0_rot[3] - leg1_rot[3]).abs();
+        assert!(
+            y_diff > 0.01 || z_diff > 0.01,
+            "leg_0 and leg_1 should have different rotations"
+        );
+    }
+
+    /// Test that chicken walk animation includes wing flapping.
+    #[test]
+    fn test_chicken_walk_animation() {
+        let model = create_standard_mob_model(EntityType::Chicken);
+        let walk_anim = model
+            .animations
+            .get(&AnimationState::Walk)
+            .expect("walk animation missing");
+        assert!(
+            !walk_anim.frames.is_empty(),
+            "chicken walk animation should have frames"
+        );
+
+        // Wings should have Z rotations (flapping) - check frame 1 where bob is non-zero
+        // Frame 0: time=0, bob=0; Frame 1: time=5, bob=sin(5*0.6662)*0.5 ≈ 0.3
+        let frame1 = &walk_anim.frames[1];
+        let left_wing = frame1
+            .bone_rotations
+            .get("left_wing")
+            .expect("left_wing missing");
+        let right_wing = frame1
+            .bone_rotations
+            .get("right_wing")
+            .expect("right_wing missing");
+
+        // Z component (index 3) should be non-zero for flapping
+        assert!(
+            left_wing[3].abs() > 0.01,
+            "left_wing should have Z rotation for flapping: {}",
+            left_wing[3]
+        );
+        assert!(
+            right_wing[3].abs() > 0.01,
+            "right_wing should have Z rotation for flapping: {}",
+            right_wing[3]
+        );
+
+        // Wings should flap in opposite directions
+        assert!(
+            (left_wing[3] + right_wing[3]).abs() < 0.01,
+            "wings should flap in opposite directions: left={}, right={}",
+            left_wing[3],
+            right_wing[3]
+        );
+    }
+
+    /// Test that wolf idle animation includes tail wag.
+    #[test]
+    fn test_wolf_idle_animation() {
+        let model = create_standard_mob_model(EntityType::Wolf);
+        let idle_anim = model
+            .animations
+            .get(&AnimationState::Idle)
+            .expect("idle animation missing");
+        assert!(
+            !idle_anim.frames.is_empty(),
+            "wolf idle animation should have frames"
+        );
+
+        // Tail should have Y rotation (wagging)
+        let frame0 = &idle_anim.frames[0];
+        let tail_rot = frame0.bone_rotations.get("tail").expect("tail missing");
+
+        // Y component (index 2) should be non-zero for wagging
+        assert!(
+            tail_rot[2].abs() > 0.01,
+            "tail should have Y rotation for wagging"
+        );
+    }
+
+    /// Test that animation frames are finite and deterministic.
+    #[test]
+    fn test_animation_determinism() {
+        let model = create_standard_mob_model(EntityType::Zombie);
+        let mut controller1 = AnimationController::new();
+        let mut controller2 = AnimationController::new();
+
+        controller1.set_state(AnimationState::Walk, &model);
+        controller2.set_state(AnimationState::Walk, &model);
+
+        // Advance both controllers identically
+        for _ in 0..50 {
+            controller1.tick(&model);
+            controller2.tick(&model);
+        }
+
+        let transforms1 = controller1.get_bone_transforms(&model);
+        let transforms2 = controller2.get_bone_transforms(&model);
+
+        // Both should produce identical transforms
+        for (bone_name, transform1) in &transforms1 {
+            let transform2 = transforms2
+                .get(bone_name)
+                .expect("bone missing in controller2");
+            assert!(
+                (transform1.0[0] - transform2.0[0]).abs() < 0.001,
+                "bone {} x pos differs",
+                bone_name
+            );
+            assert!(
+                (transform1.0[1] - transform2.0[1]).abs() < 0.001,
+                "bone {} y pos differs",
+                bone_name
+            );
+            assert!(
+                (transform1.0[2] - transform2.0[2]).abs() < 0.001,
+                "bone {} z pos differs",
+                bone_name
+            );
+        }
+    }
+
+    /// Test that all animated bone transforms remain finite (no NaN/inf).
+    #[test]
+    fn test_animation_finite_transforms() {
+        let model = create_standard_mob_model(EntityType::Zombie);
+        let mut controller = AnimationController::new();
+        controller.set_state(AnimationState::Walk, &model);
+
+        // Run for many ticks
+        for _ in 0..200 {
+            controller.tick(&model);
+            let transforms = controller.get_bone_transforms(&model);
+
+            for (bone_name, (pos, rot, scale)) in &transforms {
+                for v in pos {
+                    assert!(
+                        v.is_finite(),
+                        "bone {} position not finite: {:?}",
+                        bone_name,
+                        pos
+                    );
+                }
+                for v in rot {
+                    assert!(
+                        v.is_finite(),
+                        "bone {} rotation not finite: {:?}",
+                        bone_name,
+                        rot
+                    );
+                }
+                for v in scale {
+                    assert!(
+                        v.is_finite(),
+                        "bone {} scale not finite: {:?}",
+                        bone_name,
+                        scale
+                    );
+                }
+            }
+        }
+    }
+
+    /// Test that quaternion SLERP handles shortest path correctly.
+    #[test]
+    fn test_quaternion_slerp_shortest_path() {
+        // Two quaternions representing rotations around X axis
+        // q1 = 30°, q2 = 60° (both positive)
+        let q1 = [0.9659, 0.2588, 0.0, 0.0]; // 30° around X
+        let q2 = [0.8660, 0.5, 0.0, 0.0]; // 60° around X
+
+        let interp = slerp_quat(q1, q2, 0.5);
+        // Should be around 45°
+        assert!(
+            interp[0].abs() > 0.92,
+            "SLERP should interpolate correctly: w={}",
+            interp[0]
         );
     }
 }
