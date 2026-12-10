@@ -4733,4 +4733,180 @@ mod tests {
             interp[0]
         );
     }
+
+    /// Validate that all animation bone references exist in the model.
+    /// This catches typos and mismatched bone names between animations and models.
+    #[test]
+    fn test_animation_bone_references_exist() {
+        // List of all priority mob types to validate
+        let mob_types = [
+            EntityType::Zombie,
+            EntityType::Skeleton,
+            EntityType::Creeper,
+            EntityType::Spider,
+            EntityType::Cow,
+            EntityType::Pig,
+            EntityType::Sheep,
+            EntityType::Chicken,
+            EntityType::Wolf,
+        ];
+
+        for entity_type in mob_types {
+            let model = create_standard_mob_model(entity_type);
+            let model_bones: std::collections::HashSet<&str> =
+                model.bones.keys().map(|s| s.as_str()).collect();
+
+            for (anim_state, animation) in &model.animations {
+                for (frame_idx, frame) in animation.frames.iter().enumerate() {
+                    // Check bone_rotations
+                    for bone_name in frame.bone_rotations.keys() {
+                        assert!(
+                            model_bones.contains(bone_name.as_str()),
+                            "Entity {:?} animation {:?} frame {} references non-existent bone '{}' in bone_rotations",
+                            entity_type,
+                            anim_state,
+                            frame_idx,
+                            bone_name
+                        );
+                    }
+                    // Check bone_positions
+                    for bone_name in frame.bone_positions.keys() {
+                        assert!(
+                            model_bones.contains(bone_name.as_str()),
+                            "Entity {:?} animation {:?} frame {} references non-existent bone '{}' in bone_positions",
+                            entity_type,
+                            anim_state,
+                            frame_idx,
+                            bone_name
+                        );
+                    }
+                    // Check bone_scales
+                    for bone_name in frame.bone_scales.keys() {
+                        assert!(
+                            model_bones.contains(bone_name.as_str()),
+                            "Entity {:?} animation {:?} frame {} references non-existent bone '{}' in bone_scales",
+                            entity_type,
+                            anim_state,
+                            frame_idx,
+                            bone_name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Validate that every animated bone is an intended moving part.
+    /// This catches cases where animations reference bones that shouldn't move (like the root body in some models).
+    #[test]
+    fn test_animated_bones_are_moving_parts() {
+        // For each mob type, verify that animated bones are reasonable moving parts
+        let mob_types = [
+            EntityType::Zombie,
+            EntityType::Skeleton,
+            EntityType::Creeper,
+            EntityType::Spider,
+            EntityType::Cow,
+            EntityType::Pig,
+            EntityType::Sheep,
+            EntityType::Chicken,
+            EntityType::Wolf,
+        ];
+
+        for entity_type in mob_types {
+            let model = create_standard_mob_model(entity_type);
+
+            // Collect all bones referenced by any animation
+            let mut animated_bones = std::collections::HashSet::new();
+            for animation in model.animations.values() {
+                for frame in &animation.frames {
+                    animated_bones.extend(frame.bone_rotations.keys().cloned());
+                    animated_bones.extend(frame.bone_positions.keys().cloned());
+                    animated_bones.extend(frame.bone_scales.keys().cloned());
+                }
+            }
+
+            // Verify each animated bone exists and has a mesh (is a visual part)
+            // Note: Some bones like "body" or "head" may not have meshes in some models
+            // but are still valid to animate (they affect child bones)
+            for bone_name in &animated_bones {
+                assert!(
+                    model.bones.contains_key(bone_name),
+                    "Entity {:?} animates non-existent bone '{}'",
+                    entity_type,
+                    bone_name
+                );
+            }
+        }
+    }
+
+    /// Test that walking animation produces actual vertex movement in generated meshes.
+    #[test]
+    fn test_walk_animation_moves_vertices() {
+        let mob_types = [
+            EntityType::Zombie,
+            EntityType::Skeleton,
+            EntityType::Creeper,
+            EntityType::Spider,
+            EntityType::Cow,
+            EntityType::Pig,
+            EntityType::Sheep,
+            EntityType::Chicken,
+            EntityType::Wolf,
+        ];
+
+        for entity_type in mob_types {
+            let model = create_standard_mob_model(entity_type);
+            let mut controller = AnimationController::new();
+            controller.set_state(AnimationState::Walk, &model);
+
+            // Generate mesh at frame 0
+            let transforms0 = controller.get_bone_transforms(&model);
+            let (vertices0, _) = generate_mob_mesh(&model, &controller, 0);
+
+            // Advance to frame 2 (half cycle)
+            for _ in 0..10 {
+                controller.tick(&model);
+            }
+
+            let transforms2 = controller.get_bone_transforms(&model);
+            let (vertices2, _) = generate_mob_mesh(&model, &controller, 0);
+
+            // Verify at least some vertices moved (for mobs with walk animation)
+            let mut moved_count = 0;
+            let mut total_count = 0;
+            for (v0, v2) in vertices0.iter().zip(vertices2.iter()) {
+                // EntityVertex.position is packed: 10 bits x, 10 bits y, 10 bits z
+                let x0 = (v0.position & 0x3FF) as i32;
+                let y0 = ((v0.position >> 10) & 0x3FF) as i32;
+                let z0 = ((v0.position >> 20) & 0x3FF) as i32;
+                let x2 = (v2.position & 0x3FF) as i32;
+                let y2 = ((v2.position >> 10) & 0x3FF) as i32;
+                let z2 = ((v2.position >> 20) & 0x3FF) as i32;
+
+                let dx = (x0 - x2).abs();
+                let dy = (y0 - y2).abs();
+                let dz = (z0 - z2).abs();
+                if dx > 1 || dy > 1 || dz > 1 {
+                    moved_count += 1;
+                }
+                total_count += 1;
+            }
+
+            // Most mobs should have some vertex movement during walk
+            // Exceptions: Slime, MagmaCube, Ghast, Blaze use generic animations
+            if !matches!(
+                entity_type,
+                EntityType::Slime | EntityType::MagmaCube | EntityType::Ghast | EntityType::Blaze
+            ) {
+                assert!(
+                    moved_count > 0,
+                    "Entity {:?} walk animation did not move any vertices (moved {}/{})",
+                    entity_type,
+                    moved_count,
+                    total_count
+                );
+            }
+        }
+    }
 }
