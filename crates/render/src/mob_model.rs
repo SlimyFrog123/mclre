@@ -312,7 +312,8 @@ impl AnimationController {
         if let Some(anim_state) = self.current_animation {
             if let Some(animation) = model.animations.get(&anim_state) {
                 if !animation.frames.is_empty() {
-                    let frame = &animation.frames[self.current_frame.min(animation.frames.len() - 1)];
+                    let frame =
+                        &animation.frames[self.current_frame.min(animation.frames.len() - 1)];
                     let next_frame_idx = (self.current_frame + 1).min(animation.frames.len() - 1);
                     let next_frame = &animation.frames[next_frame_idx];
 
@@ -380,12 +381,15 @@ impl AnimationController {
                                             .copied()
                                             .unwrap_or(bone.scale);
 
-                                        let pos = lerp_vec3(prev_pos, pos, self.transition_progress);
-                                        let rot = slerp_quat(prev_rot, rot, self.transition_progress);
+                                        let pos =
+                                            lerp_vec3(prev_pos, pos, self.transition_progress);
+                                        let rot =
+                                            slerp_quat(prev_rot, rot, self.transition_progress);
                                         let scale =
                                             lerp_vec3(prev_scale, scale, self.transition_progress);
 
-                                        local_transforms.insert(bone_name.clone(), (pos, rot, scale));
+                                        local_transforms
+                                            .insert(bone_name.clone(), (pos, rot, scale));
                                         continue;
                                     }
                                 }
@@ -413,7 +417,10 @@ impl AnimationController {
         let mut children: HashMap<String, Vec<String>> = HashMap::new();
         for (name, bone) in &model.bones {
             if let Some(parent) = &bone.parent {
-                children.entry(parent.clone()).or_default().push(name.clone());
+                children
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(name.clone());
             }
         }
 
@@ -452,10 +459,8 @@ impl AnimationController {
     ) {
         use cgmath::{Matrix4, Quaternion, Vector3};
 
-        let (local_pos, local_rot, local_scale) = local_transforms
-            .get(bone_name)
-            .copied()
-            .unwrap_or_else(|| {
+        let (local_pos, local_rot, local_scale) =
+            local_transforms.get(bone_name).copied().unwrap_or_else(|| {
                 bones
                     .get(bone_name)
                     .map(|b| (b.position, b.rotation, b.scale))
@@ -463,10 +468,13 @@ impl AnimationController {
             });
 
         // Build local matrix
-        let local_translation = Matrix4::from_translation(Vector3::new(local_pos[0], local_pos[1], local_pos[2]));
-        let local_rotation = Quaternion::new(local_rot[0], local_rot[1], local_rot[2], local_rot[3]);
+        let local_translation =
+            Matrix4::from_translation(Vector3::new(local_pos[0], local_pos[1], local_pos[2]));
+        let local_rotation =
+            Quaternion::new(local_rot[0], local_rot[1], local_rot[2], local_rot[3]);
         let local_rotation_matrix = Matrix4::from(local_rotation);
-        let local_scale_matrix = Matrix4::from_nonuniform_scale(local_scale[0], local_scale[1], local_scale[2]);
+        let local_scale_matrix =
+            Matrix4::from_nonuniform_scale(local_scale[0], local_scale[1], local_scale[2]);
 
         let local_matrix = local_translation * local_rotation_matrix * local_scale_matrix;
 
@@ -475,22 +483,27 @@ impl AnimationController {
 
         // Decompose world matrix back to pos/rot/scale for return
         // Extract translation (position)
-        let world_pos = [
-            world_matrix.w.x,
-            world_matrix.w.y,
-            world_matrix.w.z,
-        ];
+        let world_pos = [world_matrix.w.x, world_matrix.w.y, world_matrix.w.z];
 
         // Extract rotation (from upper 3x3, removing scale)
-        let scale_x = Vector3::new(world_matrix.x.x, world_matrix.x.y, world_matrix.x.z).magnitude();
-        let scale_y = Vector3::new(world_matrix.y.x, world_matrix.y.y, world_matrix.y.z).magnitude();
-        let scale_z = Vector3::new(world_matrix.z.x, world_matrix.z.y, world_matrix.z.z).magnitude();
+        let scale_x =
+            Vector3::new(world_matrix.x.x, world_matrix.x.y, world_matrix.x.z).magnitude();
+        let scale_y =
+            Vector3::new(world_matrix.y.x, world_matrix.y.y, world_matrix.y.z).magnitude();
+        let scale_z =
+            Vector3::new(world_matrix.z.x, world_matrix.z.y, world_matrix.z.z).magnitude();
 
         // Remove scale from rotation matrix (extract upper 3x3)
         let rot_matrix3 = Matrix3::new(
-            world_matrix.x.x / scale_x, world_matrix.x.y / scale_x, world_matrix.x.z / scale_x,
-            world_matrix.y.x / scale_y, world_matrix.y.y / scale_y, world_matrix.y.z / scale_y,
-            world_matrix.z.x / scale_z, world_matrix.z.y / scale_z, world_matrix.z.z / scale_z,
+            world_matrix.x.x / scale_x,
+            world_matrix.x.y / scale_x,
+            world_matrix.x.z / scale_x,
+            world_matrix.y.x / scale_y,
+            world_matrix.y.y / scale_y,
+            world_matrix.y.z / scale_y,
+            world_matrix.z.x / scale_z,
+            world_matrix.z.y / scale_z,
+            world_matrix.z.z / scale_z,
         );
 
         let world_rot = Quaternion::from(rot_matrix3);
@@ -498,7 +511,10 @@ impl AnimationController {
 
         let world_scale = [scale_x, scale_y, scale_z];
 
-        world_transforms.insert(bone_name.to_string(), (world_pos, world_rot_arr, world_scale));
+        world_transforms.insert(
+            bone_name.to_string(),
+            (world_pos, world_rot_arr, world_scale),
+        );
 
         // Recurse to children
         if let Some(child_names) = children.get(bone_name) {
@@ -671,7 +687,10 @@ pub fn create_quad_mesh(
         },
     ];
 
-    let indices = [0, 1, 2, 2, 3, 0, 5, 4, 7, 7, 6, 5, 3, 2, 6, 6, 7, 3, 0, 4, 5, 5, 1, 0, 3, 7, 4, 4, 0, 3, 1, 5, 6, 6, 2, 1];
+    let indices = [
+        0, 1, 2, 2, 3, 0, 5, 4, 7, 7, 6, 5, 3, 2, 6, 6, 7, 3, 0, 4, 5, 5, 1, 0, 3, 7, 4, 4, 0, 3,
+        1, 5, 6, 6, 2, 1,
+    ];
 
     MeshData {
         vertices,
@@ -883,7 +902,7 @@ pub fn create_cuboid_mesh(
         },
     ];
 
-    let indices = vec![
+    let indices = [
         // Bottom
         0, 2, 1, 2, 0, 3, // Top
         4, 5, 6, 6, 7, 4, // Front
@@ -1078,9 +1097,12 @@ pub fn create_cuboid_mesh(
             bone_indices: [0, 0, 0, 0],
         },
     ];
- 
-    let indices = [0, 2, 1, 2, 0, 3, 4, 5, 6, 6, 7, 4, 8, 9, 10, 10, 11, 8, 11, 10, 15, 15, 14, 11, 12, 13, 14, 14, 15, 12, 9, 8, 12, 12, 13, 9];
- 
+
+    let indices = [
+        0, 2, 1, 2, 0, 3, 4, 5, 6, 6, 7, 4, 8, 9, 10, 10, 11, 8, 11, 10, 15, 15, 14, 11, 12, 13,
+        14, 14, 15, 12, 9, 8, 12, 12, 13, 9,
+    ];
+
     MeshData {
         vertices,
         indices: indices.to_vec(),
@@ -2203,8 +2225,8 @@ fn create_sheep_model(model: &mut MobModel) {
 
 fn create_chicken_model(model: &mut MobModel) {
     // LCE ChickenModel - Texture: 64x32
-    // LCE uses yo = 16 for vertical offset
-    let yo = 16.0 / 16.0;
+    // LCE uses yo = 16 for vertical offset (1.0 in block units)
+    let yo = 1.0;
 
     // Body - LCE: addBox(-3, -4, -3, 6, 8, 6) at (0, yo, 0)
     model.bones.insert(
@@ -3375,7 +3397,8 @@ mod tests {
         };
 
         // Parent rotated 90 degrees around Y
-        let rot_90_y = Quaternion::from_axis_angle(Vector3::unit_y(), Rad(std::f32::consts::PI / 2.0));
+        let rot_90_y =
+            Quaternion::from_axis_angle(Vector3::unit_y(), Rad(std::f32::consts::PI / 2.0));
         model.bones.insert(
             "body".to_string(),
             Bone {
