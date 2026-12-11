@@ -435,6 +435,8 @@ pub struct Client {
     test_entities: Vec<GpuEntity>,
     /// Replicated entity store for network entities.
     replicated_entities: Arc<replicated_entities::ReplicatedEntityStore>,
+    /// Mob model registry for animation (created once, reused)
+    mob_model_registry: Arc<mclre_render::MobModelRegistry>,
 }
 
 impl Client {
@@ -487,6 +489,7 @@ impl Client {
             pending_world_settings: None,
             test_entities: Vec::new(),
             replicated_entities: Arc::new(replicated_entities::ReplicatedEntityStore::new()),
+            mob_model_registry: Arc::new(mclre_render::MobModelRegistry::new()),
         })
     }
 
@@ -611,24 +614,27 @@ impl Client {
             // Get all GPU chunks for rendering
             let chunks = self.world.get_gpu_chunks();
 
-            // Build GpuEntities from replicated entities
-            let renderable_entities = self.replicated_entities.get_renderable_entities(0);
-            let model_registry = mclre_render::MobModelRegistry::new();
+            // Build GpuEntities from replicated entities for all players
             let mut gpu_entities = Vec::new();
-            for entity in renderable_entities {
-                let model = model_registry.get_or_default(entity.entity_type);
-                // Create GpuEntity with the entity's animation controller
-                let gpu_entity = mclre_render::create_mob_gpu_entity(
-                    renderer.device(),
-                    entity.entity_id,
-                    entity.entity_type,
-                    entity.position,
-                    entity.yaw,
-                    entity.pitch,
-                    &model,
-                    &entity.animation_controller,
-                );
-                gpu_entities.push(gpu_entity);
+            for player_index in 0..self.network_transports.len() {
+                let renderable_entities = self
+                    .replicated_entities
+                    .get_renderable_entities(player_index);
+                for entity in renderable_entities {
+                    let model = self.mob_model_registry.get_or_default(entity.entity_type);
+                    // Create GpuEntity with the entity's animation controller
+                    let gpu_entity = mclre_render::create_mob_gpu_entity(
+                        renderer.device(),
+                        entity.entity_id,
+                        entity.entity_type,
+                        entity.position,
+                        entity.yaw,
+                        entity.pitch,
+                        &model,
+                        &entity.animation_controller,
+                    );
+                    gpu_entities.push(gpu_entity);
+                }
             }
 
             // Render frame with replicated entities
@@ -1508,9 +1514,11 @@ impl Client {
             pos.y = (pos.y - 0.08 * dt_secs).max(GROUND_EYE_Y);
         }
 
-        // Tick animation controllers for replicated entities (20 TPS)
-        let model_registry = mclre_render::MobModelRegistry::new();
-        self.replicated_entities.tick_animations(0, &model_registry);
+        // Tick animation controllers for all players' replicated entities (20 TPS)
+        for player_index in 0..self.network_transports.len() {
+            self.replicated_entities
+                .tick_animations(player_index, &self.mob_model_registry);
+        }
     }
 
     /// Process incoming network packets for all player transports.
@@ -1551,6 +1559,7 @@ impl Client {
                                     packet.velocity_y,
                                     packet.velocity_z,
                                     packet.metadata,
+                                    Some(Arc::clone(&self.mob_model_registry)),
                                 );
                                 continue;
                             }
@@ -1569,6 +1578,7 @@ impl Client {
                                     packet.pitch,
                                     packet.head_yaw,
                                     packet.metadata,
+                                    Some(Arc::clone(&self.mob_model_registry)),
                                 );
                                 continue;
                             }
@@ -1591,6 +1601,7 @@ impl Client {
                                     packet.velocity_y,
                                     packet.velocity_z,
                                     packet.metadata,
+                                    Some(Arc::clone(&self.mob_model_registry)),
                                 );
                                 continue;
                             }
@@ -1707,12 +1718,16 @@ impl Client {
                             // Handle entity status packet (hurt, death, etc.)
                             let mut status_buf = original_buf.clone();
                             if let Ok(packet) = EntityStatusPacket::decode(&mut status_buf) {
-                                // TODO: Handle entity status (hurt, death, etc.)
-                                // For now just log
-                                eprintln!(
-                                    "Entity status: entity_id={}, status={:?}",
-                                    packet.entity_id, packet.status
-                                );
+                                if let Err(e) = self.replicated_entities.apply_entity_status(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.status,
+                                ) {
+                                    eprintln!(
+                                        "Failed to apply entity status: entity_id={}, status={:?}, error={}",
+                                        packet.entity_id, packet.status, e
+                                    );
+                                }
                                 continue;
                             }
 

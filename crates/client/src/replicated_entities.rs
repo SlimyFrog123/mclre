@@ -12,7 +12,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// Represents a replicated entity on the client.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ReplicatedEntity {
     /// Network entity ID (from server)
     pub entity_id: i32,
@@ -40,12 +40,35 @@ pub struct ReplicatedEntity {
     pub last_update_tick: u64,
     /// Animation controller for this entity
     pub animation_controller: AnimationController,
-    /// Current animation state (from server)
+    /// Current animation state (from server) - the AnimationController is the source of truth
     pub animation_state: AnimationState,
     /// Previous animation state (for transitions)
     pub prev_animation_state: AnimationState,
-    /// Transition progress (0.0 to 1.0)
-    pub transition_progress: f32,
+    /// Model registry reference for animation state synchronization
+    pub model_registry: Option<Arc<mclre_render::MobModelRegistry>>,
+}
+
+impl std::fmt::Debug for ReplicatedEntity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplicatedEntity")
+            .field("entity_id", &self.entity_id)
+            .field("uuid", &self.uuid)
+            .field("entity_type", &self.entity_type)
+            .field("position", &self.position)
+            .field("velocity", &self.velocity)
+            .field("yaw", &self.yaw)
+            .field("pitch", &self.pitch)
+            .field("head_yaw", &self.head_yaw)
+            .field("on_ground", &self.on_ground)
+            .field("metadata", &self.metadata)
+            .field("spawned", &self.spawned)
+            .field("last_update_tick", &self.last_update_tick)
+            .field("animation_controller", &self.animation_controller)
+            .field("animation_state", &self.animation_state)
+            .field("prev_animation_state", &self.prev_animation_state)
+            .field("model_registry", &"<MobModelRegistry>")
+            .finish()
+    }
 }
 
 impl ReplicatedEntity {
@@ -98,7 +121,7 @@ impl ReplicatedEntity {
             animation_controller: AnimationController::new(),
             animation_state: AnimationState::Idle,
             prev_animation_state: AnimationState::Idle,
-            transition_progress: 1.0,
+            model_registry: None,
         }
     }
 
@@ -135,7 +158,7 @@ impl ReplicatedEntity {
             animation_controller: AnimationController::new(),
             animation_state: AnimationState::Idle,
             prev_animation_state: AnimationState::Idle,
-            transition_progress: 1.0,
+            model_registry: None,
         }
     }
 
@@ -212,7 +235,7 @@ impl ReplicatedEntity {
     /// Apply animation state from server packet.
     pub fn apply_animation_state(&mut self, state: mclre_protocol::play::EntityAnimationState) {
         use mclre_render::AnimationState;
-        self.animation_state = match state {
+        let new_state = match state {
             mclre_protocol::play::EntityAnimationState::Idle => AnimationState::Idle,
             mclre_protocol::play::EntityAnimationState::Walk => AnimationState::Walk,
             mclre_protocol::play::EntityAnimationState::Sprint => AnimationState::Sprint,
@@ -228,29 +251,62 @@ impl ReplicatedEntity {
             mclre_protocol::play::EntityAnimationState::ShieldBlock => AnimationState::Hurt,
         };
 
-        // If state changed, set up transition
+        // Update the actual animation controller - this is the source of truth
+        if let Some(model_registry) = self.model_registry.clone() {
+            let model = model_registry.get_or_default(self.entity_type);
+            self.animation_controller.set_state(new_state, &model);
+        } else {
+            // Fallback if model registry not available yet - just update local state
+            // The controller will be synced on next tick
+            self.animation_state = new_state;
+        }
+
+        // Update local state tracking
+        self.animation_state = new_state;
         if self.animation_state != self.prev_animation_state {
             self.prev_animation_state = self.animation_state;
-            self.transition_progress = 0.0;
+            // Don't reset transition_progress here - let AnimationController manage it
         }
+    }
+
+    /// Apply entity status from server packet (hurt, death, etc.).
+    pub fn apply_entity_status(&mut self, status: mclre_protocol::play::EntityStatus) {
+        use mclre_protocol::play::EntityStatus;
+        use mclre_render::AnimationState;
+
+        // Map entity status to animation state where applicable
+        let animation_state = match status {
+            EntityStatus::Hurt => Some(AnimationState::Hurt),
+            EntityStatus::Death => Some(AnimationState::Death),
+            // Other statuses are particle effects or visual effects, not animation states
+            _ => None,
+        };
+
+        if let Some(state) = animation_state {
+            if let Some(model_registry) = self.model_registry.clone() {
+                let model = model_registry.get_or_default(self.entity_type);
+                self.animation_controller.set_state(state, &model);
+            } else {
+                // Fallback if model registry not available yet
+                self.animation_state = state;
+            }
+            // Update local state tracking
+            self.animation_state = state;
+            if self.animation_state != self.prev_animation_state {
+                self.prev_animation_state = self.animation_state;
+            }
+        }
+        // For unsupported statuses, we silently ignore - they're typically particle effects
     }
 
     /// Tick the animation controller.
     pub fn tick_animation(&mut self, model: &mclre_render::MobModel) {
         self.animation_controller.tick(model);
 
-        // Update transition progress
-        if self.transition_progress < 1.0 {
-            self.transition_progress += 1.0 / 10.0; // 10 ticks transition
-            if self.transition_progress > 1.0 {
-                self.transition_progress = 1.0;
-            }
-        }
-
-        // Update prev state if animation changed
+        // Sync local state with controller
+        self.animation_state = self.animation_controller.current_state;
         if self.animation_controller.current_state != self.prev_animation_state {
             self.prev_animation_state = self.animation_controller.current_state;
-            self.transition_progress = 0.0;
         }
     }
 }
@@ -323,9 +379,13 @@ impl ReplicatedEntityStore {
         velocity_y: i16,
         velocity_z: i16,
         metadata: EntityMetadata,
+        model_registry: Option<Arc<mclre_render::MobModelRegistry>>,
     ) -> Result<(), ReplicatedEntityError> {
         let mut entities = self.entities.lock();
         let player_entities = entities.entry(player_index).or_default();
+
+        let model_registry =
+            model_registry.unwrap_or_else(|| Arc::new(mclre_render::MobModelRegistry::new()));
 
         let mut entity = ReplicatedEntity::from_spawn_living(
             entity_id,
@@ -343,6 +403,7 @@ impl ReplicatedEntityStore {
             metadata,
         );
         entity.last_update_tick = *self.current_tick.lock();
+        entity.model_registry = Some(model_registry.clone());
 
         // Handle duplicate spawn safely
         if let Some(existing) = player_entities.get(&entity_id) {
@@ -370,7 +431,11 @@ impl ReplicatedEntityStore {
         pitch: u8,
         head_yaw: u8,
         metadata: EntityMetadata,
+        model_registry: Option<Arc<mclre_render::MobModelRegistry>>,
     ) -> Result<(), ReplicatedEntityError> {
+        let model_registry =
+            model_registry.unwrap_or_else(|| Arc::new(mclre_render::MobModelRegistry::new()));
+
         let mut entities = self.entities.lock();
         let player_entities = entities.entry(player_index).or_default();
 
@@ -386,6 +451,7 @@ impl ReplicatedEntityStore {
             metadata,
         );
         entity.last_update_tick = *self.current_tick.lock();
+        entity.model_registry = Some(model_registry.clone());
 
         if let Some(existing) = player_entities.get(&entity_id) {
             if existing.spawned {
@@ -628,6 +694,24 @@ impl ReplicatedEntityStore {
         Ok(())
     }
 
+    /// Apply entity status to an entity from server packet.
+    pub fn apply_entity_status(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        status: mclre_protocol::play::EntityStatus,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_entity_status(status);
+        Ok(())
+    }
+
     /// Tick all animation controllers for a player.
     /// Should be called once per client tick.
     pub fn tick_animations(
@@ -666,6 +750,8 @@ mod tests {
     use mclre_protocol::play::{
         EntityMetadata, EntityMetadataEntry, EntityMetadataType, EntityMetadataValue,
     };
+    use mclre_render::MobModelRegistry;
+    use std::sync::Arc;
 
     #[test]
     fn test_replicated_entity_store_basic() {
@@ -692,6 +778,7 @@ mod tests {
                 0,
                 0,
                 metadata,
+                None,
             )
             .unwrap();
 
@@ -728,6 +815,7 @@ mod tests {
                 0,
                 0,
                 metadata,
+                None,
             )
             .unwrap();
 
@@ -762,6 +850,7 @@ mod tests {
                 0,
                 0,
                 metadata,
+                None,
             )
             .unwrap();
 
@@ -799,6 +888,7 @@ mod tests {
                 0,
                 0,
                 metadata.clone(),
+                None,
             )
             .unwrap();
 
@@ -819,6 +909,7 @@ mod tests {
                 0,
                 0,
                 metadata,
+                None,
             )
             .unwrap();
 
@@ -849,6 +940,7 @@ mod tests {
                 0,
                 0,
                 metadata,
+                None,
             )
             .unwrap();
 
@@ -879,6 +971,7 @@ mod tests {
                 0,
                 0,
                 metadata,
+                None,
             )
             .unwrap();
 
@@ -909,6 +1002,7 @@ mod tests {
                 0,
                 0,
                 metadata,
+                None,
             )
             .unwrap();
 
@@ -917,5 +1011,638 @@ mod tests {
 
         let entity = store.get_entity(0, 1).unwrap();
         assert!((entity.velocity.x - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_animation_state_idle_to_walk() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Initial state should be Idle
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Idle);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Idle
+        );
+
+        // Apply Walk state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Walk);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Walk
+        );
+        assert_eq!(
+            entity.animation_controller.previous_state,
+            Some(AnimationState::Idle)
+        );
+    }
+
+    #[test]
+    fn test_animation_state_walk_to_idle() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Set to Walk first
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        // Then apply Idle
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Idle)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Idle);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Idle
+        );
+        assert_eq!(
+            entity.animation_controller.previous_state,
+            Some(AnimationState::Walk)
+        );
+    }
+
+    #[test]
+    fn test_animation_state_walk_to_attack() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Set to Walk first
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        // Then apply Attack
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Attack)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Attack);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Attack
+        );
+        assert_eq!(
+            entity.animation_controller.previous_state,
+            Some(AnimationState::Walk)
+        );
+    }
+
+    #[test]
+    fn test_repeated_animation_state_does_not_restart() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Apply Walk state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        let first_frame = entity.animation_controller.current_frame;
+        let first_time_in_state = entity.animation_controller.time_in_state;
+
+        // Apply Walk state again (repeated packet)
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Frame and time_in_state should not reset
+        assert_eq!(entity.animation_controller.current_frame, first_frame);
+        assert_eq!(
+            entity.animation_controller.time_in_state,
+            first_time_in_state
+        );
+    }
+
+    #[test]
+    fn test_entity_status_hurt() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Apply Hurt status
+        store
+            .apply_entity_status(0, 1, mclre_protocol::play::EntityStatus::Hurt)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Hurt);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Hurt
+        );
+    }
+
+    #[test]
+    fn test_entity_status_death() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Apply Death status
+        store
+            .apply_entity_status(0, 1, mclre_protocol::play::EntityStatus::Death)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Death);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Death
+        );
+    }
+
+    #[test]
+    fn test_entity_status_unknown_ignored() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Apply an unknown/unsupported status (e.g., CriticalEffect = 10)
+        // This should not change the animation state
+        store
+            .apply_entity_status(0, 1, mclre_protocol::play::EntityStatus::CriticalEffect)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Should remain Idle
+        assert_eq!(entity.animation_state, AnimationState::Idle);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Idle
+        );
+    }
+
+    #[test]
+    fn test_split_screen_isolation() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+
+        // Spawn same entity ID for player 0
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata.clone(),
+                None,
+            )
+            .unwrap();
+
+        // Spawn same entity ID for player 1
+        store
+            .add_spawn_living(
+                1,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                200 * 32,
+                70 * 32,
+                200 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Apply Walk to player 0's entity
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        // Player 0's entity should be Walk
+        let entity_p0 = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity_p0.animation_state, AnimationState::Walk);
+        assert_eq!(
+            entity_p0.animation_controller.current_state,
+            AnimationState::Walk
+        );
+        assert!((entity_p0.position.x - 100.0).abs() < 0.01);
+
+        // Player 1's entity should still be Idle
+        let entity_p1 = store.get_entity(1, 1).unwrap();
+        assert_eq!(entity_p1.animation_state, AnimationState::Idle);
+        assert_eq!(
+            entity_p1.animation_controller.current_state,
+            AnimationState::Idle
+        );
+        assert!((entity_p1.position.x - 200.0).abs() < 0.01);
+
+        // Apply Hurt to player 1's entity
+        store
+            .apply_entity_status(1, 1, mclre_protocol::play::EntityStatus::Hurt)
+            .unwrap();
+
+        let entity_p1 = store.get_entity(1, 1).unwrap();
+        assert_eq!(entity_p1.animation_state, AnimationState::Hurt);
+        assert_eq!(
+            entity_p1.animation_controller.current_state,
+            AnimationState::Hurt
+        );
+
+        // Player 0's entity should still be Walk
+        let entity_p0 = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity_p0.animation_state, AnimationState::Walk);
+        assert_eq!(
+            entity_p0.animation_controller.current_state,
+            AnimationState::Walk
+        );
+    }
+
+    #[test]
+    fn test_clear_on_disconnect_cleans_up_state() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                None,
+            )
+            .unwrap();
+
+        // Apply some animation state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        // Clear player entities (simulate disconnect)
+        store.clear_player_entities(0);
+
+        // Entities should be gone
+        assert!(store.get_entity(0, 1).is_none());
+        assert!(store.get_all_entities(0).is_empty());
+
+        // Re-add entity with same ID (simulate reconnect/respawn)
+        let metadata2 = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata2,
+                None,
+            )
+            .unwrap();
+
+        // New entity should start with clean Idle state
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Idle);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Idle
+        );
+        assert_eq!(entity.animation_controller.time_in_state, 0);
+    }
+
+    #[test]
+    fn test_model_registry_reuse() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+
+        // Spawn with explicit model registry
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata.clone(),
+                Some(Arc::clone(&model_registry)),
+            )
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Entity should have the model registry
+        assert!(entity.model_registry.is_some());
+
+        // Apply animation state - should use the provided registry
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Walk);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Walk
+        );
+    }
+
+    #[test]
+    fn test_animation_tick_updates_controller_state() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Some(Arc::clone(&model_registry)),
+            )
+            .unwrap();
+
+        // Apply Walk state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        // Tick animations
+        store.tick_animations(0, &model_registry);
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Controller should have advanced time_in_state
+        assert!(entity.animation_controller.time_in_state > 0);
+        // Local state should sync with controller
+        assert_eq!(
+            entity.animation_state,
+            entity.animation_controller.current_state
+        );
+    }
+
+    #[test]
+    fn test_teleport_does_not_corrupt_animation_state() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Some(Arc::clone(&model_registry)),
+            )
+            .unwrap();
+
+        // Apply Walk state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        // Teleport entity
+        store
+            .apply_teleport(0, 1, 200 * 32, 70 * 32, 200 * 32, 64, 0, false)
+            .unwrap();
+
+        // Animation state should be preserved
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.animation_state, AnimationState::Walk);
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Walk
+        );
+        assert!((entity.position.x - 200.0).abs() < 0.01);
+        assert!((entity.position.y - 70.0).abs() < 0.01);
+        assert!((entity.position.z - 200.0).abs() < 0.01);
     }
 }
