@@ -614,27 +614,26 @@ impl Client {
             // Get all GPU chunks for rendering
             let chunks = self.world.get_gpu_chunks();
 
-            // Build GpuEntities from replicated entities for all players
+            // Build GpuEntities from replicated entities for local player (index 0)
+            // Note: True split-screen rendering would require multiple views/viewports.
+            // Current architecture supports only one active local player.
             let mut gpu_entities = Vec::new();
-            for player_index in 0..self.network_transports.len() {
-                let renderable_entities = self
-                    .replicated_entities
-                    .get_renderable_entities(player_index);
-                for entity in renderable_entities {
-                    let model = self.mob_model_registry.get_or_default(entity.entity_type);
-                    // Create GpuEntity with the entity's animation controller
-                    let gpu_entity = mclre_render::create_mob_gpu_entity(
-                        renderer.device(),
-                        entity.entity_id,
-                        entity.entity_type,
-                        entity.position,
-                        entity.yaw,
-                        entity.pitch,
-                        &model,
-                        &entity.animation_controller,
-                    );
-                    gpu_entities.push(gpu_entity);
-                }
+            let renderable_entities = self.replicated_entities.get_renderable_entities(0);
+            for entity in renderable_entities {
+                let model = self.mob_model_registry.get_or_default(entity.entity_type);
+                // Create GpuEntity with the entity's animation controller
+                // The mesh is generated with current animation pose from the controller
+                let gpu_entity = mclre_render::create_mob_gpu_entity(
+                    renderer.device(),
+                    entity.entity_id,
+                    entity.entity_type,
+                    entity.position,
+                    entity.yaw,
+                    entity.pitch,
+                    &model,
+                    &entity.animation_controller,
+                );
+                gpu_entities.push(gpu_entity);
             }
 
             // Render frame with replicated entities
@@ -1559,7 +1558,7 @@ impl Client {
                                     packet.velocity_y,
                                     packet.velocity_z,
                                     packet.metadata,
-                                    Some(Arc::clone(&self.mob_model_registry)),
+                                    Arc::clone(&self.mob_model_registry),
                                 );
                                 continue;
                             }
@@ -1578,7 +1577,7 @@ impl Client {
                                     packet.pitch,
                                     packet.head_yaw,
                                     packet.metadata,
-                                    Some(Arc::clone(&self.mob_model_registry)),
+                                    Arc::clone(&self.mob_model_registry),
                                 );
                                 continue;
                             }
@@ -1601,7 +1600,7 @@ impl Client {
                                     packet.velocity_y,
                                     packet.velocity_z,
                                     packet.metadata,
-                                    Some(Arc::clone(&self.mob_model_registry)),
+                                    Arc::clone(&self.mob_model_registry),
                                 );
                                 continue;
                             }

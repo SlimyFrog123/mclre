@@ -38,13 +38,9 @@ pub struct ReplicatedEntity {
     pub spawned: bool,
     /// Last tick this entity was updated
     pub last_update_tick: u64,
-    /// Animation controller for this entity
+    /// Animation controller for this entity - the single source of truth for animation state
     pub animation_controller: AnimationController,
-    /// Current animation state (from server) - the AnimationController is the source of truth
-    pub animation_state: AnimationState,
-    /// Previous animation state (for transitions)
-    pub prev_animation_state: AnimationState,
-    /// Model registry reference for animation state synchronization
+    /// Model registry reference for animation state synchronization (shared, not per-entity)
     pub model_registry: Option<Arc<mclre_render::MobModelRegistry>>,
 }
 
@@ -64,8 +60,6 @@ impl std::fmt::Debug for ReplicatedEntity {
             .field("spawned", &self.spawned)
             .field("last_update_tick", &self.last_update_tick)
             .field("animation_controller", &self.animation_controller)
-            .field("animation_state", &self.animation_state)
-            .field("prev_animation_state", &self.prev_animation_state)
             .field("model_registry", &"<MobModelRegistry>")
             .finish()
     }
@@ -119,8 +113,6 @@ impl ReplicatedEntity {
             spawned: true,
             last_update_tick: 0,
             animation_controller: AnimationController::new(),
-            animation_state: AnimationState::Idle,
-            prev_animation_state: AnimationState::Idle,
             model_registry: None,
         }
     }
@@ -156,8 +148,6 @@ impl ReplicatedEntity {
             spawned: true,
             last_update_tick: 0,
             animation_controller: AnimationController::new(),
-            animation_state: AnimationState::Idle,
-            prev_animation_state: AnimationState::Idle,
             model_registry: None,
         }
     }
@@ -255,18 +245,8 @@ impl ReplicatedEntity {
         if let Some(model_registry) = self.model_registry.clone() {
             let model = model_registry.get_or_default(self.entity_type);
             self.animation_controller.set_state(new_state, &model);
-        } else {
-            // Fallback if model registry not available yet - just update local state
-            // The controller will be synced on next tick
-            self.animation_state = new_state;
         }
-
-        // Update local state tracking
-        self.animation_state = new_state;
-        if self.animation_state != self.prev_animation_state {
-            self.prev_animation_state = self.animation_state;
-            // Don't reset transition_progress here - let AnimationController manage it
-        }
+        // If model registry not available yet, the controller will be synced on next tick
     }
 
     /// Apply entity status from server packet (hurt, death, etc.).
@@ -286,15 +266,8 @@ impl ReplicatedEntity {
             if let Some(model_registry) = self.model_registry.clone() {
                 let model = model_registry.get_or_default(self.entity_type);
                 self.animation_controller.set_state(state, &model);
-            } else {
-                // Fallback if model registry not available yet
-                self.animation_state = state;
             }
-            // Update local state tracking
-            self.animation_state = state;
-            if self.animation_state != self.prev_animation_state {
-                self.prev_animation_state = self.animation_state;
-            }
+            // If model registry not available yet, the controller will be synced on next tick
         }
         // For unsupported statuses, we silently ignore - they're typically particle effects
     }
@@ -302,12 +275,6 @@ impl ReplicatedEntity {
     /// Tick the animation controller.
     pub fn tick_animation(&mut self, model: &mclre_render::MobModel) {
         self.animation_controller.tick(model);
-
-        // Sync local state with controller
-        self.animation_state = self.animation_controller.current_state;
-        if self.animation_controller.current_state != self.prev_animation_state {
-            self.prev_animation_state = self.animation_controller.current_state;
-        }
     }
 }
 
@@ -379,13 +346,10 @@ impl ReplicatedEntityStore {
         velocity_y: i16,
         velocity_z: i16,
         metadata: EntityMetadata,
-        model_registry: Option<Arc<mclre_render::MobModelRegistry>>,
+        model_registry: Arc<mclre_render::MobModelRegistry>,
     ) -> Result<(), ReplicatedEntityError> {
         let mut entities = self.entities.lock();
         let player_entities = entities.entry(player_index).or_default();
-
-        let model_registry =
-            model_registry.unwrap_or_else(|| Arc::new(mclre_render::MobModelRegistry::new()));
 
         let mut entity = ReplicatedEntity::from_spawn_living(
             entity_id,
@@ -403,7 +367,7 @@ impl ReplicatedEntityStore {
             metadata,
         );
         entity.last_update_tick = *self.current_tick.lock();
-        entity.model_registry = Some(model_registry.clone());
+        entity.model_registry = Some(model_registry);
 
         // Handle duplicate spawn safely
         if let Some(existing) = player_entities.get(&entity_id) {
@@ -431,11 +395,8 @@ impl ReplicatedEntityStore {
         pitch: u8,
         head_yaw: u8,
         metadata: EntityMetadata,
-        model_registry: Option<Arc<mclre_render::MobModelRegistry>>,
+        model_registry: Arc<mclre_render::MobModelRegistry>,
     ) -> Result<(), ReplicatedEntityError> {
-        let model_registry =
-            model_registry.unwrap_or_else(|| Arc::new(mclre_render::MobModelRegistry::new()));
-
         let mut entities = self.entities.lock();
         let player_entities = entities.entry(player_index).or_default();
 
@@ -451,7 +412,7 @@ impl ReplicatedEntityStore {
             metadata,
         );
         entity.last_update_tick = *self.current_tick.lock();
-        entity.model_registry = Some(model_registry.clone());
+        entity.model_registry = Some(model_registry);
 
         if let Some(existing) = player_entities.get(&entity_id) {
             if existing.spawned {
@@ -762,6 +723,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -778,7 +740,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                model_registry,
             )
             .unwrap();
 
@@ -799,6 +761,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -815,7 +778,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                model_registry,
             )
             .unwrap();
 
@@ -834,6 +797,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -850,7 +814,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                model_registry,
             )
             .unwrap();
 
@@ -872,6 +836,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -888,7 +853,7 @@ mod tests {
                 0,
                 0,
                 metadata.clone(),
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -909,7 +874,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -924,6 +889,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -940,7 +906,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                model_registry,
             )
             .unwrap();
 
@@ -955,6 +921,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -971,7 +938,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                model_registry,
             )
             .unwrap();
 
@@ -986,6 +953,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1002,7 +970,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                model_registry,
             )
             .unwrap();
 
@@ -1020,6 +988,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1036,13 +1005,12 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
         // Initial state should be Idle
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Idle);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Idle
@@ -1054,7 +1022,6 @@ mod tests {
             .unwrap();
 
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Walk);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Walk
@@ -1072,6 +1039,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1088,7 +1056,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1103,7 +1071,6 @@ mod tests {
             .unwrap();
 
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Idle);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Idle
@@ -1121,6 +1088,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1137,7 +1105,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1152,7 +1120,6 @@ mod tests {
             .unwrap();
 
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Attack);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Attack
@@ -1170,6 +1137,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1186,7 +1154,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1220,6 +1188,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1236,7 +1205,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1246,7 +1215,6 @@ mod tests {
             .unwrap();
 
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Hurt);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Hurt
@@ -1260,6 +1228,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1276,7 +1245,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1286,7 +1255,6 @@ mod tests {
             .unwrap();
 
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Death);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Death
@@ -1300,6 +1268,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1316,7 +1285,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1328,7 +1297,6 @@ mod tests {
 
         let entity = store.get_entity(0, 1).unwrap();
         // Should remain Idle
-        assert_eq!(entity.animation_state, AnimationState::Idle);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Idle
@@ -1342,6 +1310,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
 
         // Spawn same entity ID for player 0
         store
@@ -1360,7 +1329,7 @@ mod tests {
                 0,
                 0,
                 metadata.clone(),
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1381,7 +1350,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1392,7 +1361,6 @@ mod tests {
 
         // Player 0's entity should be Walk
         let entity_p0 = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity_p0.animation_state, AnimationState::Walk);
         assert_eq!(
             entity_p0.animation_controller.current_state,
             AnimationState::Walk
@@ -1401,7 +1369,6 @@ mod tests {
 
         // Player 1's entity should still be Idle
         let entity_p1 = store.get_entity(1, 1).unwrap();
-        assert_eq!(entity_p1.animation_state, AnimationState::Idle);
         assert_eq!(
             entity_p1.animation_controller.current_state,
             AnimationState::Idle
@@ -1414,7 +1381,6 @@ mod tests {
             .unwrap();
 
         let entity_p1 = store.get_entity(1, 1).unwrap();
-        assert_eq!(entity_p1.animation_state, AnimationState::Hurt);
         assert_eq!(
             entity_p1.animation_controller.current_state,
             AnimationState::Hurt
@@ -1422,7 +1388,6 @@ mod tests {
 
         // Player 0's entity should still be Walk
         let entity_p0 = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity_p0.animation_state, AnimationState::Walk);
         assert_eq!(
             entity_p0.animation_controller.current_state,
             AnimationState::Walk
@@ -1436,6 +1401,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1452,7 +1418,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1489,13 +1455,12 @@ mod tests {
                 0,
                 0,
                 metadata2,
-                None,
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
         // New entity should start with clean Idle state
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Idle);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Idle
@@ -1510,7 +1475,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
-        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        let model_registry = Arc::new(MobModelRegistry::new());
 
         // Spawn with explicit model registry
         store
@@ -1529,13 +1494,18 @@ mod tests {
                 0,
                 0,
                 metadata.clone(),
-                Some(Arc::clone(&model_registry)),
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
         let entity = store.get_entity(0, 1).unwrap();
         // Entity should have the model registry
         assert!(entity.model_registry.is_some());
+        // Verify it's the same Arc (shared identity)
+        assert!(Arc::ptr_eq(
+            entity.model_registry.as_ref().unwrap(),
+            &model_registry
+        ));
 
         // Apply animation state - should use the provided registry
         store
@@ -1543,7 +1513,6 @@ mod tests {
             .unwrap();
 
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Walk);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Walk
@@ -1557,7 +1526,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
-        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1574,7 +1543,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                Some(Arc::clone(&model_registry)),
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1589,11 +1558,6 @@ mod tests {
         let entity = store.get_entity(0, 1).unwrap();
         // Controller should have advanced time_in_state
         assert!(entity.animation_controller.time_in_state > 0);
-        // Local state should sync with controller
-        assert_eq!(
-            entity.animation_state,
-            entity.animation_controller.current_state
-        );
     }
 
     #[test]
@@ -1603,7 +1567,7 @@ mod tests {
             entity_id: 1,
             metadata: Vec::new(),
         };
-        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        let model_registry = Arc::new(MobModelRegistry::new());
         store
             .add_spawn_living(
                 0,
@@ -1620,7 +1584,7 @@ mod tests {
                 0,
                 0,
                 metadata,
-                Some(Arc::clone(&model_registry)),
+                Arc::clone(&model_registry),
             )
             .unwrap();
 
@@ -1636,7 +1600,6 @@ mod tests {
 
         // Animation state should be preserved
         let entity = store.get_entity(0, 1).unwrap();
-        assert_eq!(entity.animation_state, AnimationState::Walk);
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Walk
