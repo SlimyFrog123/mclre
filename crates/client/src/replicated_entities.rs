@@ -5,6 +5,7 @@
 
 use mclre_core::{EntityType, Vec3};
 use mclre_protocol::play::EntityMetadata;
+use mclre_render::{AnimationController, AnimationState};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,6 +38,14 @@ pub struct ReplicatedEntity {
     pub spawned: bool,
     /// Last tick this entity was updated
     pub last_update_tick: u64,
+    /// Animation controller for this entity
+    pub animation_controller: AnimationController,
+    /// Current animation state (from server)
+    pub animation_state: AnimationState,
+    /// Previous animation state (for transitions)
+    pub prev_animation_state: AnimationState,
+    /// Transition progress (0.0 to 1.0)
+    pub transition_progress: f32,
 }
 
 impl ReplicatedEntity {
@@ -86,6 +95,10 @@ impl ReplicatedEntity {
             metadata,
             spawned: true,
             last_update_tick: 0,
+            animation_controller: AnimationController::new(),
+            animation_state: AnimationState::Idle,
+            prev_animation_state: AnimationState::Idle,
+            transition_progress: 1.0,
         }
     }
 
@@ -119,6 +132,10 @@ impl ReplicatedEntity {
             metadata,
             spawned: true,
             last_update_tick: 0,
+            animation_controller: AnimationController::new(),
+            animation_state: AnimationState::Idle,
+            prev_animation_state: AnimationState::Idle,
+            transition_progress: 1.0,
         }
     }
 
@@ -190,6 +207,51 @@ impl ReplicatedEntity {
             self.position.y as f32,
             self.position.z as f32,
         )
+    }
+
+    /// Apply animation state from server packet.
+    pub fn apply_animation_state(&mut self, state: mclre_protocol::play::EntityAnimationState) {
+        use mclre_render::AnimationState;
+        self.animation_state = match state {
+            mclre_protocol::play::EntityAnimationState::Idle => AnimationState::Idle,
+            mclre_protocol::play::EntityAnimationState::Walk => AnimationState::Walk,
+            mclre_protocol::play::EntityAnimationState::Sprint => AnimationState::Sprint,
+            mclre_protocol::play::EntityAnimationState::Attack => AnimationState::Attack,
+            mclre_protocol::play::EntityAnimationState::Hurt => AnimationState::Hurt,
+            mclre_protocol::play::EntityAnimationState::Death => AnimationState::Death,
+            mclre_protocol::play::EntityAnimationState::Swim => AnimationState::Swim,
+            mclre_protocol::play::EntityAnimationState::Fly => AnimationState::Fly,
+            mclre_protocol::play::EntityAnimationState::Sleep => AnimationState::Sleep,
+            mclre_protocol::play::EntityAnimationState::Sit => AnimationState::Sit,
+            mclre_protocol::play::EntityAnimationState::Eat => AnimationState::Eat,
+            mclre_protocol::play::EntityAnimationState::BowPull => AnimationState::Attack,
+            mclre_protocol::play::EntityAnimationState::ShieldBlock => AnimationState::Hurt,
+        };
+
+        // If state changed, set up transition
+        if self.animation_state != self.prev_animation_state {
+            self.prev_animation_state = self.animation_state;
+            self.transition_progress = 0.0;
+        }
+    }
+
+    /// Tick the animation controller.
+    pub fn tick_animation(&mut self, model: &mclre_render::MobModel) {
+        self.animation_controller.tick(model);
+
+        // Update transition progress
+        if self.transition_progress < 1.0 {
+            self.transition_progress += 1.0 / 10.0; // 10 ticks transition
+            if self.transition_progress > 1.0 {
+                self.transition_progress = 1.0;
+            }
+        }
+
+        // Update prev state if animation changed
+        if self.animation_controller.current_state != self.prev_animation_state {
+            self.prev_animation_state = self.animation_controller.current_state;
+            self.transition_progress = 0.0;
+        }
     }
 }
 
@@ -546,6 +608,42 @@ impl ReplicatedEntityStore {
     pub fn clear_all(&self) {
         let mut entities = self.entities.lock();
         entities.clear();
+    }
+
+    /// Apply animation state to an entity from server packet.
+    pub fn apply_animation_state(
+        &self,
+        player_index: usize,
+        entity_id: i32,
+        state: mclre_protocol::play::EntityAnimationState,
+    ) -> Result<(), ReplicatedEntityError> {
+        let mut entities = self.entities.lock();
+        let player_entities = entities
+            .get_mut(&player_index)
+            .ok_or(ReplicatedEntityError::PlayerNotFound)?;
+        let entity = player_entities
+            .get_mut(&entity_id)
+            .ok_or(ReplicatedEntityError::EntityNotFound)?;
+        entity.apply_animation_state(state);
+        Ok(())
+    }
+
+    /// Tick all animation controllers for a player.
+    /// Should be called once per client tick.
+    pub fn tick_animations(
+        &self,
+        player_index: usize,
+        model_registry: &mclre_render::MobModelRegistry,
+    ) {
+        let mut entities = self.entities.lock();
+        if let Some(player_entities) = entities.get_mut(&player_index) {
+            for entity in player_entities.values_mut() {
+                if entity.spawned {
+                    let model = model_registry.get_or_default(entity.entity_type);
+                    entity.tick_animation(&model);
+                }
+            }
+        }
     }
 }
 

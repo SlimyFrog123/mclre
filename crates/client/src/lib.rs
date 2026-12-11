@@ -611,8 +611,28 @@ impl Client {
             // Get all GPU chunks for rendering
             let chunks = self.world.get_gpu_chunks();
 
-            // Render frame with test entities
-            if let Err(e) = renderer.render(&view, &chunks, &self.test_entities) {
+            // Build GpuEntities from replicated entities
+            let renderable_entities = self.replicated_entities.get_renderable_entities(0);
+            let model_registry = mclre_render::MobModelRegistry::new();
+            let mut gpu_entities = Vec::new();
+            for entity in renderable_entities {
+                let model = model_registry.get_or_default(entity.entity_type);
+                // Create GpuEntity with the entity's animation controller
+                let gpu_entity = mclre_render::create_mob_gpu_entity(
+                    renderer.device(),
+                    entity.entity_id,
+                    entity.entity_type,
+                    entity.position,
+                    entity.yaw,
+                    entity.pitch,
+                    &model,
+                    &entity.animation_controller,
+                );
+                gpu_entities.push(gpu_entity);
+            }
+
+            // Render frame with replicated entities
+            if let Err(e) = renderer.render(&view, &chunks, &gpu_entities) {
                 eprintln!("Render error: {}", e);
             }
         }
@@ -1487,6 +1507,10 @@ impl Client {
         if pos.y > GROUND_EYE_Y {
             pos.y = (pos.y - 0.08 * dt_secs).max(GROUND_EYE_Y);
         }
+
+        // Tick animation controllers for replicated entities (20 TPS)
+        let model_registry = mclre_render::MobModelRegistry::new();
+        self.replicated_entities.tick_animations(0, &model_registry);
     }
 
     /// Process incoming network packets for all player transports.
@@ -1665,10 +1689,35 @@ impl Client {
                                 continue;
                             }
 
-                            // Try other packet types (animation, status) - for now just ignore
+                            // Handle entity animation state packet
+                            let mut anim_state_buf = original_buf.clone();
+                            if let Ok(packet) =
+                                EntityAnimationStatePacket::decode(&mut anim_state_buf)
+                            {
+                                if let Err(e) = self.replicated_entities.apply_animation_state(
+                                    player_index,
+                                    packet.entity_id,
+                                    packet.state,
+                                ) {
+                                    eprintln!("Failed to apply animation state: {}", e);
+                                }
+                                continue;
+                            }
+
+                            // Handle entity status packet (hurt, death, etc.)
+                            let mut status_buf = original_buf.clone();
+                            if let Ok(packet) = EntityStatusPacket::decode(&mut status_buf) {
+                                // TODO: Handle entity status (hurt, death, etc.)
+                                // For now just log
+                                eprintln!(
+                                    "Entity status: entity_id={}, status={:?}",
+                                    packet.entity_id, packet.status
+                                );
+                                continue;
+                            }
+
+                            // Handle entity animation packet
                             let _ = EntityAnimationPacket::decode(&mut original_buf.clone());
-                            let _ = EntityAnimationStatePacket::decode(&mut original_buf.clone());
-                            let _ = EntityStatusPacket::decode(&mut original_buf.clone());
 
                             // If we get here, we couldn't decode the packet - just continue
                             break;
