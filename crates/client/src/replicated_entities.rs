@@ -41,7 +41,7 @@ pub struct ReplicatedEntity {
     /// Animation controller for this entity - the single source of truth for animation state
     pub animation_controller: AnimationController,
     /// Model registry reference for animation state synchronization (shared, not per-entity)
-    pub model_registry: Option<Arc<mclre_render::MobModelRegistry>>,
+    pub model_registry: Arc<mclre_render::MobModelRegistry>,
 }
 
 impl std::fmt::Debug for ReplicatedEntity {
@@ -81,6 +81,7 @@ impl ReplicatedEntity {
         velocity_y: i16,
         velocity_z: i16,
         metadata: EntityMetadata,
+        model_registry: Arc<mclre_render::MobModelRegistry>,
     ) -> Self {
         // Convert from LCE fixed-point (position * 32) to world coordinates
         let position = Vec3::new(x as f64 / 32.0, y as f64 / 32.0, z as f64 / 32.0);
@@ -113,7 +114,7 @@ impl ReplicatedEntity {
             spawned: true,
             last_update_tick: 0,
             animation_controller: AnimationController::new(),
-            model_registry: None,
+            model_registry,
         }
     }
 
@@ -128,6 +129,7 @@ impl ReplicatedEntity {
         pitch: u8,
         head_yaw: u8,
         metadata: EntityMetadata,
+        model_registry: Arc<mclre_render::MobModelRegistry>,
     ) -> Self {
         let position = Vec3::new(x as f64 / 32.0, y as f64 / 32.0, z as f64 / 32.0);
         let yaw = (yaw as f32 / 256.0) * 360.0_f32.to_radians();
@@ -148,7 +150,7 @@ impl ReplicatedEntity {
             spawned: true,
             last_update_tick: 0,
             animation_controller: AnimationController::new(),
-            model_registry: None,
+            model_registry,
         }
     }
 
@@ -237,16 +239,13 @@ impl ReplicatedEntity {
             mclre_protocol::play::EntityAnimationState::Sleep => AnimationState::Sleep,
             mclre_protocol::play::EntityAnimationState::Sit => AnimationState::Sit,
             mclre_protocol::play::EntityAnimationState::Eat => AnimationState::Eat,
-            mclre_protocol::play::EntityAnimationState::BowPull => AnimationState::Attack,
-            mclre_protocol::play::EntityAnimationState::ShieldBlock => AnimationState::Hurt,
+            mclre_protocol::play::EntityAnimationState::BowPull => AnimationState::BowPull,
+            mclre_protocol::play::EntityAnimationState::ShieldBlock => AnimationState::ShieldBlock,
         };
 
         // Update the actual animation controller - this is the source of truth
-        if let Some(model_registry) = self.model_registry.clone() {
-            let model = model_registry.get_or_default(self.entity_type);
-            self.animation_controller.set_state(new_state, &model);
-        }
-        // If model registry not available yet, the controller will be synced on next tick
+        let model = self.model_registry.get_or_default(self.entity_type);
+        self.animation_controller.set_state(new_state, &model);
     }
 
     /// Apply entity status from server packet (hurt, death, etc.).
@@ -263,11 +262,8 @@ impl ReplicatedEntity {
         };
 
         if let Some(state) = animation_state {
-            if let Some(model_registry) = self.model_registry.clone() {
-                let model = model_registry.get_or_default(self.entity_type);
-                self.animation_controller.set_state(state, &model);
-            }
-            // If model registry not available yet, the controller will be synced on next tick
+            let model = self.model_registry.get_or_default(self.entity_type);
+            self.animation_controller.set_state(state, &model);
         }
         // For unsupported statuses, we silently ignore - they're typically particle effects
     }
@@ -317,16 +313,21 @@ impl ReplicatedEntityStore {
     fn get_player_entities(
         &self,
         player_index: usize,
-    ) -> parking_lot::MutexGuard<'_, HashMap<usize, HashMap<i32, ReplicatedEntity>>> {
-        self.entities.lock()
+    ) -> parking_lot::MappedMutexGuard<'_, HashMap<i32, ReplicatedEntity>> {
+        let mut entities = self.entities.lock();
+        // Ensure the player's map exists
+        let _ = entities.entry(player_index).or_default();
+        parking_lot::MutexGuard::map(entities, |m| m.get_mut(&player_index).unwrap())
     }
 
     /// Get a mutable reference to a player's entity map.
     fn get_player_entities_mut(
         &self,
         player_index: usize,
-    ) -> parking_lot::MutexGuard<'_, HashMap<usize, HashMap<i32, ReplicatedEntity>>> {
-        self.entities.lock()
+    ) -> parking_lot::MappedMutexGuard<'_, HashMap<i32, ReplicatedEntity>> {
+        let mut entities = self.entities.lock();
+        let _ = entities.entry(player_index).or_default();
+        parking_lot::MutexGuard::map(entities, |m| m.get_mut(&player_index).unwrap())
     }
 
     /// Add or update a replicated entity from a spawn living entity packet.
@@ -365,9 +366,9 @@ impl ReplicatedEntityStore {
             velocity_y,
             velocity_z,
             metadata,
+            Arc::clone(&model_registry),
         );
         entity.last_update_tick = *self.current_tick.lock();
-        entity.model_registry = Some(model_registry);
 
         // Handle duplicate spawn safely
         if let Some(existing) = player_entities.get(&entity_id) {
@@ -410,9 +411,9 @@ impl ReplicatedEntityStore {
             pitch,
             head_yaw,
             metadata,
+            Arc::clone(&model_registry),
         );
         entity.last_update_tick = *self.current_tick.lock();
-        entity.model_registry = Some(model_registry);
 
         if let Some(existing) = player_entities.get(&entity_id) {
             if existing.spawned {
@@ -1499,13 +1500,9 @@ mod tests {
             .unwrap();
 
         let entity = store.get_entity(0, 1).unwrap();
-        // Entity should have the model registry
-        assert!(entity.model_registry.is_some());
+        // Entity should have the model registry (always present now)
         // Verify it's the same Arc (shared identity)
-        assert!(Arc::ptr_eq(
-            entity.model_registry.as_ref().unwrap(),
-            &model_registry
-        ));
+        assert!(Arc::ptr_eq(&entity.model_registry, &model_registry));
 
         // Apply animation state - should use the provided registry
         store
