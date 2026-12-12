@@ -1319,6 +1319,9 @@ pub fn create_standard_mob_model(entity_type: EntityType) -> MobModel {
         EntityType::Wither => {
             create_wither_model(&mut model);
         }
+        EntityType::Player => {
+            create_player_model(&mut model);
+        }
         _ => {
             // Default to simple box
             create_simple_box_model(&mut model);
@@ -1527,6 +1530,98 @@ fn create_humanoid_model(model: &mut MobModel) {
                 },
             )),
             children: vec![],
+        },
+    );
+}
+fn create_player_model(model: &mut MobModel) {
+    // Player uses the same base humanoid model as Zombie/Skeleton
+    // but with player-specific texture mapping
+    create_humanoid_model(model);
+
+    // Override texture layer for player (layer 0 in texture atlas)
+    model.texture_layer = 0;
+
+    // Player-specific animations: BowPull and ShieldBlock
+    add_player_animations(model);
+}
+
+fn add_player_animations(model: &mut MobModel) {
+    // Player model already has Idle, Walk, Sprint, Attack, Hurt, Death from humanoid
+    // Add BowPull animation (pulling a bow)
+    let mut bow_pull_frames = Vec::new();
+    for i in 0..5 {
+        let pull_progress = i as f32 / 4.0; // 0.0 to 1.0
+
+        // LCE Bow pull: right arm pulls back, left arm holds bow forward
+        let right_arm_rot = -std::f32::consts::PI / 2.0 - pull_progress * 1.5;
+        let left_arm_rot = -std::f32::consts::PI / 2.0 + pull_progress * 0.8;
+        let left_arm_y = pull_progress * 0.5;
+        let right_arm_y = -pull_progress * 0.3;
+
+        let mut bone_rotations = HashMap::new();
+        // Left arm holds bow forward
+        bone_rotations.insert(
+            "left_arm".to_string(),
+            quat_from_euler(left_arm_rot, 0.0, 0.0),
+        );
+        // Right arm pulls bow string back
+        bone_rotations.insert(
+            "right_arm".to_string(),
+            quat_from_euler(
+                -std::f32::consts::PI / 2.0 - pull_progress * 1.5,
+                -pull_progress * 0.5,
+                0.0,
+            ),
+        );
+        // Body leans slightly forward
+        bone_rotations.insert("body".to_string(), quat_from_x(pull_progress * 0.3));
+
+        bow_pull_frames.push(AnimationFrame {
+            duration: if i == 4 { 5 } else { 3 },
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::BowPull,
+        Animation {
+            name: "bow_pull".to_string(),
+            frames: bow_pull_frames,
+            loop_animation: false,
+            transition_ticks: 2,
+        },
+    );
+
+    // Add ShieldBlock animation (holding shield up to block)
+    let mut shield_block_frames = Vec::new();
+    // Shield block is a single-frame pose (held until state changes)
+    let mut bone_rotations = HashMap::new();
+    // Left arm raises shield up to block
+    bone_rotations.insert(
+        "left_arm".to_string(),
+        quat_from_euler(-std::f32::consts::PI / 2.0 - 0.5, -0.3, 0.0),
+    );
+    // Right arm stays at side but slightly raised
+    bone_rotations.insert("right_arm".to_string(), quat_from_euler(-0.5, 0.0, 0.0));
+    // Body leans slightly forward
+    bone_rotations.insert("body".to_string(), quat_from_x(0.2));
+
+    shield_block_frames.push(AnimationFrame {
+        duration: 10,
+        bone_rotations,
+        bone_positions: HashMap::new(),
+        bone_scales: HashMap::new(),
+    });
+
+    model.animations.insert(
+        AnimationState::ShieldBlock,
+        Animation {
+            name: "shield_block".to_string(),
+            frames: shield_block_frames,
+            loop_animation: true, // Hold the pose
+            transition_ticks: 1,
         },
     );
 }
