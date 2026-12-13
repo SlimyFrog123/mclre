@@ -1979,6 +1979,54 @@ mod tests {
     }
 
     #[test]
+    fn test_bowpull_repeated_packets_no_restart() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        // Apply BowPull state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        let first_frame = entity.animation_controller.current_frame;
+        let first_time = entity.animation_controller.time_in_state;
+
+        // Apply BowPull state again (repeated packet)
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Frame and time_in_state should not reset
+        assert_eq!(entity.animation_controller.current_frame, first_frame);
+        assert_eq!(entity.animation_controller.time_in_state, first_time);
+    }
+
+    #[test]
     fn test_shieldblock_animation_exists() {
         let store = ReplicatedEntityStore::new();
         let metadata = EntityMetadata {
@@ -2361,6 +2409,8 @@ mod tests {
             AnimationState::Idle
         );
     }
+
+    #[test]
     fn test_zombie_skeleton_regression() {
         let store = ReplicatedEntityStore::new();
         let metadata = EntityMetadata {
