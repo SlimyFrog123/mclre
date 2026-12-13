@@ -1553,28 +1553,45 @@ fn add_player_animations(model: &mut MobModel) {
         let pull_progress = i as f32 / 4.0; // 0.0 to 1.0
 
         // LCE Bow pull: right arm pulls back, left arm holds bow forward
-        let right_arm_rot = -std::f32::consts::PI / 2.0 - pull_progress * 1.5;
-        let left_arm_rot = -std::f32::consts::PI / 2.0 + pull_progress * 0.8;
-        let left_arm_y = pull_progress * 0.5;
-        let right_arm_y = -pull_progress * 0.3;
+        // Based on LCE HumanoidModel::setupAnim bowAndArrow logic:
+        // - Both arms raised to -HALF_PI (pointing forward/up)
+        // - Left arm (arm0) holds bow forward: yRot = -(0.1 - attack2 * 0.6)
+        // - Right arm (arm1) pulls back: yRot = 0.1 - attack2 * 0.6 + 0.4
+        // - Attack animation modifies x rotation: xRot -= attack2 * 1.2 - attack * 0.4
+        let pull_progress = i as f32 / 4.0; // 0.0 to 1.0
+
+        // Base pose: both arms at -PI/2 (pointing forward/up)
+        let base_arm_x = -std::f32::consts::PI / 2.0;
+
+        // Progressive pull: right arm pulls back further
+        let pull_amount = pull_progress * 1.5; // Up to 1.5 rad additional pull
+
+        // Left arm: holds bow forward, slight outward rotation
+        let left_arm_x = base_arm_x;
+        let left_arm_y = -(0.1 - pull_progress * 0.6); // Forward hold
+        let left_arm_z = 0.0;
+
+        // Right arm: pulls bow string back
+        let right_arm_x = base_arm_x - pull_progress * 1.2; // Pull back
+        let right_arm_y = 0.1 + 0.4 - pull_progress * 0.6; // Pulled back
+        let right_arm_z = 0.0;
+
+        // Body leans slightly forward during draw
+        let body_lean = pull_progress * 0.3;
 
         let mut bone_rotations = HashMap::new();
         // Left arm holds bow forward
         bone_rotations.insert(
             "left_arm".to_string(),
-            quat_from_euler(left_arm_rot, 0.0, 0.0),
+            quat_from_euler(left_arm_x, left_arm_y, left_arm_z),
         );
         // Right arm pulls bow string back
         bone_rotations.insert(
             "right_arm".to_string(),
-            quat_from_euler(
-                -std::f32::consts::PI / 2.0 - pull_progress * 1.5,
-                -pull_progress * 0.5,
-                0.0,
-            ),
+            quat_from_euler(right_arm_x, right_arm_y, right_arm_z),
         );
-        // Body leans slightly forward
-        bone_rotations.insert("body".to_string(), quat_from_x(pull_progress * 0.3));
+        // Body leans slightly forward during draw
+        bone_rotations.insert("body".to_string(), quat_from_x(body_lean));
 
         bow_pull_frames.push(AnimationFrame {
             duration: if i == 4 { 5 } else { 3 },
@@ -1595,21 +1612,23 @@ fn add_player_animations(model: &mut MobModel) {
     );
 
     // Add ShieldBlock animation (holding shield up to block)
+    // LCE: When blocking with shield, player sneaks and raises left arm (off-hand) to block
+    // Left arm raises shield up, right arm stays at side, body leans slightly forward
     let mut shield_block_frames = Vec::new();
-    // Shield block is a single-frame pose (held until state changes)
+    // Shield block is a held pose (single frame, looped)
     let mut bone_rotations = HashMap::new();
-    // Left arm raises shield up to block
+    // Left arm raises shield up to block (off-hand)
     bone_rotations.insert(
         "left_arm".to_string(),
-        quat_from_euler(-std::f32::consts::PI / 2.0 - 0.5, -0.3, 0.0),
+        quat_from_euler(-std::f32::consts::PI / 2.0 - 0.6, -0.2, 0.0),
     );
-    // Right arm stays at side but slightly raised
-    bone_rotations.insert("right_arm".to_string(), quat_from_euler(-0.5, 0.0, 0.0));
-    // Body leans slightly forward
-    bone_rotations.insert("body".to_string(), quat_from_x(0.2));
+    // Right arm stays at side, slightly forward
+    bone_rotations.insert("right_arm".to_string(), quat_from_euler(-0.3, 0.0, 0.0));
+    // Body leans slightly forward in defensive posture
+    bone_rotations.insert("body".to_string(), quat_from_x(0.15));
 
     shield_block_frames.push(AnimationFrame {
-        duration: 10,
+        duration: 20, // Long duration, looped
         bone_rotations,
         bone_positions: HashMap::new(),
         bone_scales: HashMap::new(),
@@ -1620,7 +1639,7 @@ fn add_player_animations(model: &mut MobModel) {
         Animation {
             name: "shield_block".to_string(),
             frames: shield_block_frames,
-            loop_animation: true, // Hold the pose
+            loop_animation: true, // Hold the pose until state changes
             transition_ticks: 1,
         },
     );

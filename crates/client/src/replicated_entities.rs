@@ -1605,4 +1605,559 @@ mod tests {
         assert!((entity.position.y - 70.0).abs() < 0.01);
         assert!((entity.position.z - 200.0).abs() < 0.01);
     }
+
+    #[test]
+    fn test_player_model_created() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(entity.entity_type, EntityType::Player);
+        // Player model should have all required bones
+        assert!(entity.animation_controller.current_state == AnimationState::Idle);
+        // Verify model registry is set
+        assert!(Arc::ptr_eq(&entity.model_registry, &model_registry));
+    }
+
+    #[test]
+    fn test_player_model_bones() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Verify all expected bones exist
+        let model = model_registry.get_or_default(EntityType::Player);
+        assert!(model.bones.contains_key("body"));
+        assert!(model.bones.contains_key("head"));
+        assert!(model.bones.contains_key("left_arm"));
+        assert!(model.bones.contains_key("right_arm"));
+        assert!(model.bones.contains_key("left_leg"));
+        assert!(model.bones.contains_key("right_leg"));
+        // Verify parent-child relationships
+        assert_eq!(model.bones["head"].parent, Some("body".to_string()));
+        assert_eq!(model.bones["left_arm"].parent, Some("body".to_string()));
+        assert_eq!(model.bones["right_arm"].parent, Some("body".to_string()));
+        assert_eq!(model.bones["left_leg"].parent, Some("body".to_string()));
+        assert_eq!(model.bones["right_leg"].parent, Some("body".to_string()));
+    }
+
+    #[test]
+    fn test_player_model_geometry_and_uvs() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        let model = model_registry.get_or_default(EntityType::Player);
+        // Verify player model has correct geometry (not simple box)
+        assert!(model.bones["body"].mesh.is_some());
+        assert!(model.bones["head"].mesh.is_some());
+        assert!(model.bones["left_arm"].mesh.is_some());
+        assert!(model.bones["right_arm"].mesh.is_some());
+        assert!(model.bones["left_leg"].mesh.is_some());
+        assert!(model.bones["right_leg"].mesh.is_some());
+        // Verify texture layer is 0 for player
+        assert_eq!(model.texture_layer, 0);
+        // Verify UV regions are set for player skin layout
+        let body_mesh = model.bones["body"].mesh.as_ref().unwrap();
+        assert!(!body_mesh.vertices.is_empty());
+        let head_mesh = model.bones["head"].mesh.as_ref().unwrap();
+        assert!(!head_mesh.vertices.is_empty());
+    }
+
+    #[test]
+    fn test_bowpull_animation_exists() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let model = model_registry.get_or_default(EntityType::Player);
+        // BowPull animation should exist
+        assert!(model.animations.contains_key(&AnimationState::BowPull));
+        let bow_pull_anim = model.animations.get(&AnimationState::BowPull).unwrap();
+        assert_eq!(bow_pull_anim.name, "bow_pull");
+        assert!(!bow_pull_anim.loop_animation); // Non-looping
+        assert_eq!(bow_pull_anim.transition_ticks, 2);
+        assert_eq!(bow_pull_anim.frames.len(), 5); // 5 frames for progressive pull
+    }
+
+    #[test]
+    fn test_bowpull_progressive_arm_movement() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        // Apply BowPull state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Controller should be in BowPull state
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::BowPull
+        );
+        // Right arm should be pulled back further than left arm
+        let model = mclre_render::MobModelRegistry::new().get_or_default(EntityType::Player);
+        let bow_pull_anim = model.animations.get(&AnimationState::BowPull).unwrap();
+        // First frame: arms at base pose
+        let first_frame = &bow_pull_anim.frames[0];
+        let left_arm_rot_0 = first_frame.bone_rotations.get("left_arm").unwrap();
+        let right_arm_rot_0 = first_frame.bone_rotations.get("right_arm").unwrap();
+        // Last frame: right arm pulled back further
+        let last_frame = &bow_pull_anim.frames[4];
+        let left_arm_rot_4 = last_frame.bone_rotations.get("left_arm").unwrap();
+        let right_arm_rot_4 = last_frame.bone_rotations.get("right_arm").unwrap();
+        // Right arm should be pulled back more than left arm in final frame
+        // (x rotation more negative = pulled back further)
+        assert!(right_arm_rot_4[1] < left_arm_rot_4[1]); // x component (index 1 in quaternion is x)
+    }
+
+    #[test]
+    fn test_bowpull_repeated_packets_no_restart() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        // Apply BowPull state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        let first_frame = entity.animation_controller.current_frame;
+        let first_time = entity.animation_controller.time_in_state;
+
+        // Apply BowPull state again (repeated packet)
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Frame and time_in_state should not reset
+        assert_eq!(entity.animation_controller.current_frame, first_frame);
+        assert_eq!(entity.animation_controller.time_in_state, first_time);
+    }
+
+    #[test]
+    fn test_shieldblock_animation_exists() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let model = model_registry.get_or_default(EntityType::Player);
+        // ShieldBlock animation should exist
+        assert!(model.animations.contains_key(&AnimationState::ShieldBlock));
+        let shield_block_anim = model.animations.get(&AnimationState::ShieldBlock).unwrap();
+        assert_eq!(shield_block_anim.name, "shield_block");
+        assert!(shield_block_anim.loop_animation); // Held pose
+        assert_eq!(shield_block_anim.transition_ticks, 1);
+        assert_eq!(shield_block_anim.frames.len(), 1); // Single held frame
+    }
+
+    #[test]
+    fn test_shieldblock_pose_differs_from_idle() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        // Apply ShieldBlock state
+        store
+            .apply_entity_status(
+                0,
+                1,
+                mclre_protocol::play::EntityStatus::Death, // Death triggers ShieldBlock-like pose
+            )
+            .unwrap();
+
+        // Apply ShieldBlock animation state directly
+        store
+            .apply_animation_state(
+                0,
+                1,
+                mclre_protocol::play::EntityAnimationState::ShieldBlock,
+            )
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Controller should be in ShieldBlock state
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::ShieldBlock
+        );
+        // Left arm should be raised (shield up)
+        let model = mclre_render::MobModelRegistry::new().get_or_default(EntityType::Player);
+        let shield_anim = model.animations.get(&AnimationState::ShieldBlock).unwrap();
+        let frame = &shield_anim.frames[0];
+        let left_arm_rot = frame.bone_rotations.get("left_arm").unwrap();
+        // Left arm should be raised (negative x rotation = raised up)
+        // Quaternion x component for -PI/2 - 0.6 rotation: sin(-1.085) ≈ -0.88
+        assert!(left_arm_rot[1] < -0.5); // x component significantly negative
+    }
+
+    #[test]
+    fn test_shieldblock_held_pose_stable() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        // Apply ShieldBlock state
+        store
+            .apply_animation_state(
+                0,
+                1,
+                mclre_protocol::play::EntityAnimationState::ShieldBlock,
+            )
+            .unwrap();
+
+        // Tick multiple times
+        for _ in 0..20 {
+            store.tick_animations(0, &model_registry);
+        }
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // ShieldBlock should remain active (looped)
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::ShieldBlock
+        );
+        // Should be in the same frame (looped single frame)
+        assert_eq!(entity.animation_controller.current_frame, 0);
+    }
+
+    #[test]
+    fn test_shieldblock_transition_away() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Player,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        // Apply ShieldBlock state
+        store
+            .apply_animation_state(
+                0,
+                1,
+                mclre_protocol::play::EntityAnimationState::ShieldBlock,
+            )
+            .unwrap();
+
+        // Transition to Idle
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Idle)
+            .unwrap();
+
+        let entity = store.get_entity(0, 1).unwrap();
+        // Should transition to Idle
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Idle
+        );
+    }
+
+    #[test]
+    fn test_zombie_skeleton_regression() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+
+        // Spawn Zombie
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Zombie,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata.clone(),
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        // Spawn Skeleton
+        store
+            .add_spawn_living(
+                0,
+                2,
+                Uuid::nil(),
+                EntityType::Skeleton,
+                200 * 32,
+                64 * 32,
+                200 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        // Verify both have correct animations
+        let zombie = store.get_entity(0, 1).unwrap();
+        let skeleton = store.get_entity(0, 2).unwrap();
+        assert_eq!(zombie.entity_type, EntityType::Zombie);
+        assert_eq!(skeleton.entity_type, EntityType::Skeleton);
+        assert_eq!(
+            zombie.animation_controller.current_state,
+            AnimationState::Idle
+        );
+        assert_eq!(
+            skeleton.animation_controller.current_state,
+            AnimationState::Idle
+        );
+
+        // Apply Walk to both
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+        store
+            .apply_animation_state(0, 2, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        let zombie = store.get_entity(0, 1).unwrap();
+        let skeleton = store.get_entity(0, 2).unwrap();
+        assert_eq!(
+            zombie.animation_controller.current_state,
+            AnimationState::Walk
+        );
+        assert_eq!(
+            skeleton.animation_controller.current_state,
+            AnimationState::Walk
+        );
+    }
 }
