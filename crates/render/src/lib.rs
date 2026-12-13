@@ -27,8 +27,9 @@ pub use glyphon_text::{
 };
 pub use mclre_sim::entity::Entity;
 pub use mob_model::{
-    Animation, AnimationController, AnimationFrame, AnimationState, Bone, MeshData, MobModel,
-    MobModelRegistry, ModelVertex, TextureRegion, create_mob_gpu_entity, generate_mob_mesh,
+    Animation, AnimationController, AnimationFrame, AnimationState, Bone, BoneTransform, MeshData,
+    MobModel, MobModelRegistry, ModelVertex, TextureRegion, create_mob_gpu_entity,
+    generate_mob_mesh,
 };
 pub use pipeline::{ChunkPipeline, PipelineError};
 pub use resources::{GpuChunkSection, MeshBuffers};

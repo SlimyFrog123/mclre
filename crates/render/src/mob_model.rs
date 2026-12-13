@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// - Position: [f32; 3] (x, y, z)
 /// - Rotation: [f32; 4] (quaternion x, y, z, w)
 /// - Scale: [f32; 3] (x, y, z)
-type BoneTransform = ([f32; 3], [f32; 4], [f32; 3]);
+pub type BoneTransform = ([f32; 3], [f32; 4], [f32; 3]);
 
 /// Animation state for a mob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1553,27 +1553,28 @@ fn add_player_animations(model: &mut MobModel) {
         let pull_progress = i as f32 / 4.0; // 0.0 to 1.0
 
         // LCE Bow pull: right arm pulls back, left arm holds bow forward
-        // Based on LCE HumanoidModel::setupAnim bowAndArrow logic:
-        // - Both arms raised to -HALF_PI (pointing forward/up)
+        // Based on LCE HumanoidModel::setupAnim bowAndArrow logic (HumanoidModel.cpp:426-443):
+        // - arm0 = left arm, arm1 = right arm
+        // - Both arms raised to -HALF_PI (pointing forward/up): xRot = -PI/2
         // - Left arm (arm0) holds bow forward: yRot = -(0.1 - attack2 * 0.6)
         // - Right arm (arm1) pulls back: yRot = 0.1 - attack2 * 0.6 + 0.4
         // - Attack animation modifies x rotation: xRot -= attack2 * 1.2 - attack * 0.4
-        let pull_progress = i as f32 / 4.0; // 0.0 to 1.0
+        // For pure bow draw (attack=0): xRot = -PI/2 - attack2 * 1.2
+        //
+        // Our animation frames represent attack2 progressing from 0 to 1.
+        // We use pull_progress as attack2.
 
         // Base pose: both arms at -PI/2 (pointing forward/up)
         let base_arm_x = -std::f32::consts::PI / 2.0;
 
-        // Progressive pull: right arm pulls back further
-        let pull_amount = pull_progress * 1.5; // Up to 1.5 rad additional pull
-
-        // Left arm: holds bow forward, slight outward rotation
-        let left_arm_x = base_arm_x;
-        let left_arm_y = -(0.1 - pull_progress * 0.6); // Forward hold
+        // Left arm: holds bow forward, slight outward rotation (yRot)
+        let left_arm_x = base_arm_x - pull_progress * 1.2; // Pull back slightly with draw
+        let left_arm_y = -(0.1 - pull_progress * 0.6); // Forward hold, rotates outward as drawn
         let left_arm_z = 0.0;
 
         // Right arm: pulls bow string back
-        let right_arm_x = base_arm_x - pull_progress * 1.2; // Pull back
-        let right_arm_y = 0.1 + 0.4 - pull_progress * 0.6; // Pulled back
+        let right_arm_x = base_arm_x - pull_progress * 1.2; // Pull back same as left
+        let right_arm_y = 0.1 + 0.4 - pull_progress * 0.6; // Pulled back (0.5 at start, -0.1 at full draw)
         let right_arm_z = 0.0;
 
         // Body leans slightly forward during draw
