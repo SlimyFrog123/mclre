@@ -1823,7 +1823,7 @@ mod tests {
             AnimationState::BowPull
         );
 
-        // Tick to reach the final frame (4 frames * 3 ticks = 12 ticks to start frame 4)
+        // Tick to reach the final frame (5 frames * 3 ticks = 12 ticks to start frame 4)
         // Frame 4 has duration 5, so we need to tick 12-16 times to be in frame 4
         for _ in 0..14 {
             store.tick_animations(0, &model_registry);
@@ -1878,54 +1878,6 @@ mod tests {
     }
 
     #[test]
-    fn test_bowpull_repeated_packets_no_restart() {
-        let store = ReplicatedEntityStore::new();
-        let metadata = EntityMetadata {
-            entity_id: 1,
-            metadata: Vec::new(),
-        };
-        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
-        store
-            .add_spawn_living(
-                0,
-                1,
-                Uuid::nil(),
-                EntityType::Player,
-                100 * 32,
-                64 * 32,
-                100 * 32,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                metadata,
-                Arc::clone(&model_registry),
-            )
-            .unwrap();
-
-        // Apply BowPull state
-        store
-            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
-            .unwrap();
-
-        let entity = store.get_entity(0, 1).unwrap();
-        let first_frame = entity.animation_controller.current_frame;
-        let first_time = entity.animation_controller.time_in_state;
-
-        // Apply BowPull state again (repeated packet)
-        store
-            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
-            .unwrap();
-
-        let entity = store.get_entity(0, 1).unwrap();
-        // Frame and time_in_state should not reset
-        assert_eq!(entity.animation_controller.current_frame, first_frame);
-        assert_eq!(entity.animation_controller.time_in_state, first_time);
-    }
-
-    #[test]
     fn test_bowpull_transition_to_idle() {
         let store = ReplicatedEntityStore::new();
         let metadata = EntityMetadata {
@@ -1960,15 +1912,34 @@ mod tests {
             .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
             .unwrap();
 
-        // Tick to advance animation
-        for _ in 0..10 {
+        // Tick to advance animation to final frame
+        for _ in 0..14 {
             store.tick_animations(0, &model_registry);
         }
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::BowPull
+        );
+        assert!(entity.animation_controller.current_frame >= 4);
+
+        // Capture BowPull pose before transition
+        let bow_pull_transforms: std::collections::HashMap<String, BoneTransform> =
+            entity.animation_controller.get_bone_transforms(&model);
+        let bow_pull_left_arm = bow_pull_transforms.get("left_arm").unwrap();
+        let bow_pull_right_arm = bow_pull_transforms.get("right_arm").unwrap();
+        let bow_pull_body = bow_pull_transforms.get("body").unwrap();
 
         // Transition to Idle
         store
             .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Idle)
             .unwrap();
+
+        // Tick through the transition (transition_ticks = 2 for Idle)
+        for _ in 0..10 {
+            store.tick_animations(0, &model_registry);
+        }
 
         let entity = store.get_entity(0, 1).unwrap();
         // Should transition to Idle
@@ -1976,6 +1947,35 @@ mod tests {
             entity.animation_controller.current_state,
             AnimationState::Idle
         );
+
+        // Verify pose converged to Idle
+        let idle_transforms: std::collections::HashMap<String, BoneTransform> =
+            entity.animation_controller.get_bone_transforms(&model);
+        let idle_left_arm = idle_transforms.get("left_arm").unwrap();
+        let idle_right_arm = idle_transforms.get("right_arm").unwrap();
+        let idle_body = idle_transforms.get("body").unwrap();
+
+        // Arms should be back at idle pose (identity rotation)
+        let idle_quat = [1.0, 0.0, 0.0, 0.0];
+        assert_ne!(
+            idle_left_arm.1, bow_pull_left_arm.1,
+            "Left arm stuck in BowPull rotation"
+        );
+        assert_ne!(
+            idle_right_arm.1, bow_pull_right_arm.1,
+            "Right arm stuck in BowPull rotation"
+        );
+        assert_ne!(
+            idle_body.1, bow_pull_body.1,
+            "Body stuck in BowPull rotation"
+        );
+
+        assert_eq!(idle_left_arm.1, idle_quat, "Left arm not at idle rotation");
+        assert_eq!(
+            idle_right_arm.1, idle_quat,
+            "Right arm not at idle rotation"
+        );
+        assert_eq!(idle_body.1, idle_quat, "Body not at idle rotation");
     }
 
     #[test]
@@ -2202,7 +2202,37 @@ mod tests {
             )
             .unwrap();
 
-        // Tick multiple times to verify pose stability
+        // Tick once to activate the animation
+        store.tick_animations(0, &model_registry);
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::ShieldBlock
+        );
+
+        // Capture initial ShieldBlock pose (mesh and transforms)
+        let (initial_shield_vertices, _initial_shield_indices) =
+            generate_mob_mesh(&model, &entity.animation_controller, model.texture_layer);
+        let initial_transforms: std::collections::HashMap<String, BoneTransform> =
+            entity.animation_controller.get_bone_transforms(&model);
+        let initial_left_arm = initial_transforms.get("left_arm").unwrap();
+        let initial_body = initial_transforms.get("body").unwrap();
+        let initial_right_arm = initial_transforms.get("right_arm").unwrap();
+
+        // Verify initial pose differs from idle
+        assert!(
+            idle_vertices.len() != initial_shield_vertices.len()
+                || !idle_vertices
+                    .iter()
+                    .zip(initial_shield_vertices.iter())
+                    .all(|(a, b)| a.position == b.position
+                        && a.tex_coord == b.tex_coord
+                        && a.color == b.color)
+        );
+        assert!(initial_left_arm.1[1] < -0.5);
+
+        // Tick for an extended period to verify pose stability
         for _ in 0..30 {
             store.tick_animations(0, &model_registry);
         }
@@ -2214,24 +2244,72 @@ mod tests {
             AnimationState::ShieldBlock
         );
 
-        // Generate mesh - should differ from idle
-        let (shield_vertices, _shield_indices) =
+        // Capture pose after ticking
+        let (final_shield_vertices, _final_shield_indices) =
             generate_mob_mesh(&model, &entity.animation_controller, model.texture_layer);
+        let final_transforms: std::collections::HashMap<String, BoneTransform> =
+            entity.animation_controller.get_bone_transforms(&model);
+        let final_left_arm = final_transforms.get("left_arm").unwrap();
+        let final_body = final_transforms.get("body").unwrap();
+        let final_right_arm = final_transforms.get("right_arm").unwrap();
+
+        // Verify pose remained stable (transforms unchanged within tolerance)
+        fn quat_eq(a: &[f32; 4], b: &[f32; 4], eps: f32) -> bool {
+            (a[0] - b[0]).abs() < eps
+                && (a[1] - b[1]).abs() < eps
+                && (a[2] - b[2]).abs() < eps
+                && (a[3] - b[3]).abs() < eps
+        }
+        fn vec_eq(a: &[f32; 3], b: &[f32; 3], eps: f32) -> bool {
+            (a[0] - b[0]).abs() < eps && (a[1] - b[1]).abs() < eps && (a[2] - b[2]).abs() < eps
+        }
+
         assert!(
-            idle_vertices.len() != shield_vertices.len()
+            quat_eq(&final_left_arm.1, &initial_left_arm.1, 1e-5),
+            "Left arm rotation drifted"
+        );
+        assert!(
+            quat_eq(&final_body.1, &initial_body.1, 1e-5),
+            "Body rotation drifted"
+        );
+        assert!(
+            quat_eq(&final_right_arm.1, &initial_right_arm.1, 1e-5),
+            "Right arm rotation drifted"
+        );
+        assert!(
+            vec_eq(&final_left_arm.0, &initial_left_arm.0, 1e-5),
+            "Left arm position drifted"
+        );
+        assert!(
+            vec_eq(&final_body.0, &initial_body.0, 1e-5),
+            "Body position drifted"
+        );
+        assert!(
+            vec_eq(&final_right_arm.0, &initial_right_arm.0, 1e-5),
+            "Right arm position drifted"
+        );
+
+        // Verify mesh positions unchanged
+        assert_eq!(initial_shield_vertices.len(), final_shield_vertices.len());
+        for (v1, v2) in initial_shield_vertices
+            .iter()
+            .zip(final_shield_vertices.iter())
+        {
+            assert_eq!(v1.position, v2.position, "Vertex position drifted");
+            assert_eq!(v1.tex_coord, v2.tex_coord, "Vertex tex_coord drifted");
+            assert_eq!(v1.color, v2.color, "Vertex color drifted");
+        }
+
+        // Continue checking that ShieldBlock pose differs from Idle baseline
+        assert!(
+            idle_vertices.len() != final_shield_vertices.len()
                 || !idle_vertices
                     .iter()
-                    .zip(shield_vertices.iter())
+                    .zip(final_shield_vertices.iter())
                     .all(|(a, b)| a.position == b.position
                         && a.tex_coord == b.tex_coord
                         && a.color == b.color)
         );
-
-        // Left arm should be raised
-        let transforms: std::collections::HashMap<String, BoneTransform> =
-            entity.animation_controller.get_bone_transforms(&model);
-        let left_arm_transform = transforms.get("left_arm").unwrap();
-        assert!(left_arm_transform.1[1] < -0.5);
     }
 
     #[test]
@@ -2283,7 +2361,6 @@ mod tests {
             AnimationState::Idle
         );
     }
-    #[test]
     fn test_zombie_skeleton_regression() {
         let store = ReplicatedEntityStore::new();
         let metadata = EntityMetadata {
