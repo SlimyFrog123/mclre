@@ -448,6 +448,120 @@ impl AnimationController {
         world_transforms
     }
 
+    /// Get the current local bone transforms (with interpolation).
+    /// Returns local-space transforms (before parent hierarchy composition).
+    /// Useful for testing animation output against reference formulas.
+    pub fn get_local_bone_transforms(&self, model: &MobModel) -> HashMap<String, BoneTransform> {
+        use std::collections::HashMap;
+
+        let mut local_transforms: HashMap<String, BoneTransform> = HashMap::new();
+
+        if let Some(anim_state) = self.current_animation {
+            if let Some(animation) = model.animations.get(&anim_state) {
+                if !animation.frames.is_empty() {
+                    let frame =
+                        &animation.frames[self.current_frame.min(animation.frames.len() - 1)];
+                    let next_frame_idx = (self.current_frame + 1).min(animation.frames.len() - 1);
+                    let next_frame = &animation.frames[next_frame_idx];
+
+                    for (bone_name, bone) in &model.bones {
+                        let pos = interpolate_vec3(
+                            frame
+                                .bone_positions
+                                .get(bone_name)
+                                .copied()
+                                .unwrap_or(bone.position),
+                            next_frame
+                                .bone_positions
+                                .get(bone_name)
+                                .copied()
+                                .unwrap_or(bone.position),
+                            self.progress,
+                        );
+                        let rot = interpolate_quat(
+                            frame
+                                .bone_rotations
+                                .get(bone_name)
+                                .copied()
+                                .unwrap_or(bone.rotation),
+                            next_frame
+                                .bone_rotations
+                                .get(bone_name)
+                                .copied()
+                                .unwrap_or(bone.rotation),
+                            self.progress,
+                        );
+                        let scale = interpolate_vec3(
+                            frame
+                                .bone_scales
+                                .get(bone_name)
+                                .copied()
+                                .unwrap_or(bone.scale),
+                            next_frame
+                                .bone_scales
+                                .get(bone_name)
+                                .copied()
+                                .unwrap_or(bone.scale),
+                            self.progress,
+                        );
+
+                        // Handle transition from previous animation
+                        if let Some(prev_state) = self.previous_state {
+                            if self.transition_progress < 1.0 {
+                                if let Some(prev_animation) = model.animations.get(&prev_state) {
+                                    if !prev_animation.frames.is_empty() {
+                                        let prev_frame = &prev_animation.frames[0]; // Simplified
+
+                                        let prev_pos = prev_frame
+                                            .bone_positions
+                                            .get(bone_name)
+                                            .copied()
+                                            .unwrap_or(bone.position);
+                                        let prev_rot = prev_frame
+                                            .bone_rotations
+                                            .get(bone_name)
+                                            .copied()
+                                            .unwrap_or(bone.rotation);
+                                        let prev_scale = prev_frame
+                                            .bone_scales
+                                            .get(bone_name)
+                                            .copied()
+                                            .unwrap_or(bone.scale);
+
+                                        let pos =
+                                            lerp_vec3(prev_pos, pos, self.transition_progress);
+                                        let rot =
+                                            slerp_quat(prev_rot, rot, self.transition_progress);
+                                        let scale =
+                                            lerp_vec3(prev_scale, scale, self.transition_progress);
+
+                                        local_transforms
+                                            .insert(bone_name.clone(), (pos, rot, scale));
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+
+                        local_transforms.insert(bone_name.clone(), (pos, rot, scale));
+                    }
+                }
+            }
+        }
+
+        // If no animation, use default pose (local transforms = bind pose)
+        if local_transforms.is_empty() {
+            for (bone_name, bone) in &model.bones {
+                local_transforms.insert(
+                    bone_name.clone(),
+                    (bone.position, bone.rotation, bone.scale),
+                );
+            }
+        }
+
+        local_transforms
+    }
+
     /// Recursively compute world transforms for a bone and its children.
     fn compute_world_transforms(
         bone_name: &str,

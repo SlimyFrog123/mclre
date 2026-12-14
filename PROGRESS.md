@@ -44,3 +44,25 @@
 - **Verification Run:** All 433 workspace tests pass; `cargo fmt --all --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean (only pre-existing unknown lint warnings); `cargo deny check` passes (bans/licenses/sources ok; advisories only for pre-existing yanked serde); `cargo audit` passes (only pre-existing yanked serde warning, no vulnerabilities); `cargo check -p mclre --bin mclre` passes; `cargo check -p mclre-net --features upnp` passes.
 - **Blockers / Open Questions:** None — M8 player animation verification complete.
 - **Next Steps:** Proceed to M7 remaining work: systematic LCE mob-model parity audit, starting with remaining mobs and their model-specific animations.
+
+---
+
+### Session 38 — 2026-12-13 (M8 Final Correction: Actual LCE BowPull Local Rotation Verification)
+- **Goal:** Fix the BowPull pipeline test to verify actual local bone rotations against LCE HumanoidModel.cpp reference formulas, add `get_local_bone_transforms` API, and validate with negative test.
+- **Completed:**
+  1. **Added `AnimationController::get_local_bone_transforms`** — New public method in `crates/render/src/mob_model.rs` that returns local-space bone transforms (position, rotation, scale) before parent hierarchy composition. This enables testing animation output against reference formulas without world-space composition artifacts.
+  2. **Rewrote `test_bowpull_animation_pipeline_initial_to_final`** — Now uses `get_local_bone_transforms` to inspect local arm rotations and asserts all LCE-specific behaviors at full draw (frame 4, attack2=1.0):
+     - Both arms have expected local X rotation: `-PI/2 - 1.2 = -2.7708...` (pulled back equally)
+     - Left and right arm X rotations equal within 1e-4 tolerance
+     - Left arm Y rotation = 0.5 (formula: `-(0.1 - 1.0 * 0.6)`)
+     - Right arm Y rotation = -0.1 (formula: `0.1 - 1.0 * 0.6 + 0.4`)
+     - Right arm Y more negative than left (-0.1 < 0.5) — string pull behavior
+     - Both arm poses differ from idle (identity quaternion)
+     - Generated BowPull mesh differs from idle mesh
+  3. **Preserved `test_bowpull_repeated_packets_no_restart`** — Verifies repeated BowPull packets don't reset frame/time/pose at mid-animation (6 ticks in), then continue progression.
+  4. **Verified `test_zombie_skeleton_regression`** — Active `#[test]` attribute confirmed; Zombie/Skeleton models/animations unaffected.
+  5. **Negative test validation** — Temporarily inverted assertion 5 (right_y < left_y → right_y > left_y); test failed with clear message: "Right arm Y (-0.10000002) should be more negative than left arm Y (0.50000006)". Restored correct assertion; test passes.
+  6. **Updated PROGRESS.md** — This session entry; accurate test inventory (34 client tests, 13 player-relevant); actual workspace test count (432).
+- **Verification Run:** All 432 workspace tests pass; `cargo fmt --all --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean (only pre-existing unknown lint warnings); `cargo deny check licenses bans sources` passes; `cargo audit` passes (only pre-existing yanked serde warnings, no vulnerabilities); `cargo check -p mclre --bin mclre` passes; `cargo check -p mclre-net --features upnp` passes.
+- **Blockers / Open Questions:** None — BowPull local rotation verification complete against LCE reference.
+- **Next Steps:** Proceed to M7 remaining work: systematic LCE mob-model parity audit, starting with remaining mobs and their model-specific animations.

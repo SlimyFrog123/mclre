@@ -1852,31 +1852,126 @@ mod tests {
                         && a.color == b.color)
         );
 
-        // Verify left and right arm transforms changed
-        let transforms: std::collections::HashMap<String, BoneTransform> =
-            entity.animation_controller.get_bone_transforms(&model);
-        let left_arm_transform = transforms.get("left_arm").unwrap();
-        let right_arm_transform = transforms.get("right_arm").unwrap();
-
-        // Arms should not be in idle pose (rotation differs from identity)
-        let idle_quat = [1.0, 0.0, 0.0, 0.0];
-        assert_ne!(left_arm_transform.1, idle_quat);
-        assert_ne!(right_arm_transform.1, idle_quat);
-
-        // LCE HumanoidModel.cpp (bowAndArrow block) reference behavior:
+        // Verify left and right arm local transforms match LCE reference
+        // LCE HumanoidModel.cpp (bowAndArrow block, lines 426-443):
         // - arm0 = left arm, arm1 = right arm
-        // - Both arms: xRot = -PI/2 - attack2 * 1.2 (pulled back equally)
+        // - Both arms: xRot = -HALF_PI - attack2 * 1.2 (pulled back equally)
         // - Left arm (arm0): yRot = -(0.1 - attack2 * 0.6) (holds bow forward)
         // - Right arm (arm1): yRot = 0.1 - attack2 * 0.6 + 0.4 (pulls string back)
         // - At full draw (attack2 = 1.0): left y = 0.5, right y = -0.1
-        // - Quaternion format: [w, x, y, z] where x=index 1, y=index 2, z=index 3
+        // - Quaternion format: [w, x, y, z] where x=index 1 (X-axis), y=index 2 (Y-axis), z=index 3 (Z-axis)
+        //
+        // Our animation frames represent attack2 = pull_progress progressing from 0 to 1.
+        // Frame 4 (index 4) has pull_progress = 1.0 (full draw).
+        //
+        // Use get_local_bone_transforms to inspect local rotations before parent composition.
 
-        // Note: Due to body lean (x rotation) composing with arm local rotations,
-        // the world-space quaternion components don't directly match local Euler angles.
-        // The key behavioral assertions are: mesh differs from idle, arms not in idle pose.
-        // Both arms should differ from idle pose (already asserted above)
+        let local_transforms: std::collections::HashMap<String, BoneTransform> = entity
+            .animation_controller
+            .get_local_bone_transforms(&model);
+        let left_arm_local = local_transforms.get("left_arm").unwrap();
+        let right_arm_local = local_transforms.get("right_arm").unwrap();
 
-        // Generated mesh should differ from idle
+        // Convert quaternion to Euler angles (XYZ order) for assertion
+        // quat = [w, x, y, z] where x=index 1 (X), y=index 2 (Y), z=index 3 (Z)
+        fn quat_to_euler_xyz(q: &[f32; 4]) -> (f32, f32, f32) {
+            let w = q[0];
+            let x = q[1];
+            let y = q[2];
+            let z = q[3];
+
+            // X rotation (roll)
+            let sinr_cosp = 2.0 * (w * x + y * z);
+            let cosr_cosp = 1.0 - 2.0 * (x * x + y * y);
+            let x_rot = sinr_cosp.atan2(cosr_cosp);
+
+            // Y rotation (pitch)
+            let sinp = 2.0 * (w * y - z * x);
+            let y_rot = if sinp.abs() >= 1.0 {
+                std::f32::consts::FRAC_PI_2 * sinp.signum()
+            } else {
+                sinp.asin()
+            };
+
+            // Z rotation (yaw)
+            let siny_cosp = 2.0 * (w * z + x * y);
+            let cosy_cosp = 1.0 - 2.0 * (y * y + z * z);
+            let z_rot = siny_cosp.atan2(cosy_cosp);
+
+            (x_rot, y_rot, z_rot)
+        }
+
+        let (left_x, left_y, _left_z) = quat_to_euler_xyz(&left_arm_local.1);
+        let (right_x, right_y, _right_z) = quat_to_euler_xyz(&right_arm_local.1);
+
+        // At frame 4 (full draw, attack2 = 1.0):
+        // Expected X rotation for both arms: -PI/2 - 1.2 = -2.7708...
+        let expected_x = -std::f32::consts::FRAC_PI_2 - 1.2;
+        // Expected Y rotations: left = 0.5, right = -0.1
+        let expected_left_y = 0.5;
+        let expected_right_y = -0.1;
+
+        // Tolerance for floating-point comparison
+        const EPS: f32 = 1e-4;
+
+        // 1. Both arms have the expected local X rotation (pulled back equally)
+        assert!(
+            (left_x - expected_x).abs() < EPS,
+            "Left arm X rotation: expected {}, got {}",
+            expected_x,
+            left_x
+        );
+        assert!(
+            (right_x - expected_x).abs() < EPS,
+            "Right arm X rotation: expected {}, got {}",
+            expected_x,
+            right_x
+        );
+
+        // 2. Left and right arm X rotations are equal within tolerance
+        assert!(
+            (left_x - right_x).abs() < EPS,
+            "Left and right arm X rotations differ: left={}, right={}",
+            left_x,
+            right_x
+        );
+
+        // 3. Left arm Y rotation matches LCE formula at full draw: -(0.1 - 1.0 * 0.6) = 0.5
+        assert!(
+            (left_y - expected_left_y).abs() < EPS,
+            "Left arm Y rotation: expected {}, got {}",
+            expected_left_y,
+            left_y
+        );
+
+        // 4. Right arm Y rotation matches LCE formula at full draw: 0.1 - 1.0 * 0.6 + 0.4 = -0.1
+        assert!(
+            (right_y - expected_right_y).abs() < EPS,
+            "Right arm Y rotation: expected {}, got {}",
+            expected_right_y,
+            right_y
+        );
+
+        // 5. Right arm Y rotation is more negative than left at full draw (-0.1 < 0.5)
+        assert!(
+            right_y < left_y,
+            "Right arm Y ({}) should be more negative than left arm Y ({})",
+            right_y,
+            left_y
+        );
+
+        // 6. Both arm poses differ from their idle poses (identity quaternion)
+        let idle_quat = [1.0, 0.0, 0.0, 0.0];
+        assert_ne!(
+            left_arm_local.1, idle_quat,
+            "Left arm stuck at idle rotation"
+        );
+        assert_ne!(
+            right_arm_local.1, idle_quat,
+            "Right arm stuck at idle rotation"
+        );
+
+        // 7. Generated mesh differs from idle (already asserted above)
         assert!(
             idle_vertices.len() != bow_pull_vertices.len()
                 || !idle_vertices
@@ -1887,7 +1982,6 @@ mod tests {
                         && a.color == b.color)
         );
     }
-
     #[test]
     fn test_bowpull_transition_to_idle() {
         let store = ReplicatedEntityStore::new();
