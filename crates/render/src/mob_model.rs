@@ -1259,12 +1259,7 @@ pub fn create_cuboid_mesh(
     MeshData {
         vertices,
         indices: indices.to_vec(),
-        texture_region: Some(TextureRegion {
-            u_min: 0.0,
-            v_min: 0.0,
-            u_max: 1.0,
-            v_max: 1.0,
-        }),
+        texture_region: Some(texture_region),
     }
 }
 
@@ -1423,6 +1418,9 @@ pub fn create_standard_mob_model(entity_type: EntityType) -> MobModel {
         }
         EntityType::Blaze => {
             create_blaze_model(&mut model);
+        }
+        EntityType::Silverfish => {
+            create_silverfish_model(&mut model);
         }
         EntityType::Slime | EntityType::MagmaCube => {
             create_slime_model(&mut model);
@@ -3073,6 +3071,193 @@ fn create_slime_model(model: &mut MobModel) {
     );
 }
 
+fn create_silverfish_model(model: &mut MobModel) {
+    // LCE SilverfishModel.cpp reference:
+    // Texture: 64x32
+    // 7 body segments with specific sizes and UV coordinates
+    // BODY_SIZES[7][3] = {{3,2,2}, {4,3,2}, {6,4,3}, {3,3,3}, {2,2,3}, {2,1,2}, {1,1,2}}
+    // BODY_TEXS[7][2] = {{0,0}, {0,4}, {0,9}, {0,16}, {0,22}, {11,0}, {13,4}}
+    // 3 body layers on segments 2, 4, 1 (0-indexed: 2, 4, 1)
+    // Animation: segments undulate in Y and Z rotation based on time
+
+    const BODY_SIZES: [[f32; 3]; 7] = [
+        [3.0, 2.0, 2.0], // segment 0 (tail)
+        [4.0, 3.0, 2.0], // segment 1
+        [6.0, 4.0, 3.0], // segment 2 (largest, main body)
+        [3.0, 3.0, 3.0], // segment 3
+        [2.0, 2.0, 3.0], // segment 4
+        [2.0, 1.0, 2.0], // segment 5
+        [1.0, 1.0, 2.0], // segment 6 (head)
+    ];
+
+    const BODY_TEXS: [[f32; 2]; 7] = [
+        [0.0, 0.0],  // segment 0
+        [0.0, 4.0],  // segment 1
+        [0.0, 9.0],  // segment 2
+        [0.0, 16.0], // segment 3
+        [0.0, 22.0], // segment 4
+        [11.0, 0.0], // segment 5
+        [13.0, 4.0], // segment 6
+    ];
+
+    // Compute zPlacement for each segment (LCE logic)
+    let mut z_placement = [0.0; 7];
+    let mut placement = -3.5;
+    for i in 0..7 {
+        z_placement[i] = placement;
+        if i < 6 {
+            placement += (BODY_SIZES[i][2] + BODY_SIZES[i + 1][2]) * 0.5;
+        }
+    }
+
+    // Create 7 body segments as a chain: segment 0 (tail) -> segment 6 (head)
+    // Each segment is a child of the previous one
+    let mut prev_segment: Option<String> = None;
+
+    for i in 0..7 {
+        let seg_name = format!("segment_{}", i);
+        let [w, h, d] = BODY_SIZES[i];
+        let [tex_u, tex_v] = BODY_TEXS[i];
+
+        // Position: segments are placed along Z axis
+        // The first segment (tail) is at z_placement[0], each subsequent segment
+        // is positioned relative to its parent
+        let pos_z = if i == 0 {
+            z_placement[0] / 16.0 // Convert to block units
+        } else {
+            (z_placement[i] - z_placement[i - 1]) / 16.0
+        };
+
+        // Y position: bottom of segment at y=24 in LCE coords (1.5 blocks up)
+        // LCE: setPos(0, 24 - h, placement) -> y = (24 - h) / 16
+        let pos_y = (24.0 - h) / 16.0;
+
+        let mesh = create_cuboid_mesh(
+            w,
+            h,
+            d,
+            TextureRegion {
+                u_min: tex_u / 64.0,
+                v_min: tex_v / 32.0,
+                u_max: (tex_u + w) / 64.0,
+                v_max: (tex_v + h) / 32.0,
+            },
+        );
+
+        let mut children = Vec::new();
+        if i < 6 {
+            children.push(format!("segment_{}", i + 1));
+        }
+
+        model.bones.insert(
+            seg_name.clone(),
+            Bone {
+                name: seg_name.clone(),
+                parent: prev_segment.clone(),
+                position: [0.0, pos_y, pos_z],
+                rotation: [1.0, 0.0, 0.0, 0.0],
+                scale: [1.0, 1.0, 1.0],
+                mesh: Some(mesh),
+                children,
+            },
+        );
+
+        prev_segment = Some(seg_name);
+    }
+
+    // Add 3 body layers (decorative) as children of specific segments
+    // Layer 0 on segment 2 (index 2), size 10x8x3 at UV (20,0)
+    // Layer 1 on segment 4 (index 4), size 6x4x3 at UV (20,11)
+    // Layer 2 on segment 1 (index 1), size 6x5x2 at UV (20,18)
+
+    // Layer 0
+    model.bones.insert(
+        "layer_0".to_string(),
+        Bone {
+            name: "layer_0".to_string(),
+            parent: Some("segment_2".to_string()),
+            position: [
+                0.0,
+                (24.0 - 8.0 - (24.0 - BODY_SIZES[2][1])) / 16.0,
+                0.0,
+            ],
+            rotation: [1.0, 0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+            mesh: Some(create_cuboid_mesh(
+                10.0,
+                8.0,
+                BODY_SIZES[2][2],
+                TextureRegion {
+                    u_min: 20.0 / 64.0,
+                    v_min: 0.0 / 32.0,
+                    u_max: 30.0 / 64.0,
+                    v_max: 8.0 / 32.0,
+                },
+            )),
+            children: vec![],
+        },
+    );
+
+    // Layer 1
+    model.bones.insert(
+        "layer_1".to_string(),
+        Bone {
+            name: "layer_1".to_string(),
+            parent: Some("segment_4".to_string()),
+            position: [
+                0.0,
+                (24.0 - 4.0 - (24.0 - BODY_SIZES[4][1])) / 16.0,
+                0.0,
+            ],
+            rotation: [1.0, 0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+            mesh: Some(create_cuboid_mesh(
+                6.0,
+                4.0,
+                BODY_SIZES[4][2],
+                TextureRegion {
+                    u_min: 20.0 / 64.0,
+                    v_min: 11.0 / 32.0,
+                    u_max: 26.0 / 64.0,
+                    v_max: 15.0 / 32.0,
+                },
+            )),
+            children: vec![],
+        },
+    );
+
+    // Layer 2
+    model.bones.insert(
+        "layer_2".to_string(),
+        Bone {
+            name: "layer_2".to_string(),
+            parent: Some("segment_1".to_string()),
+            position: [
+                0.0,
+                (24.0 - 5.0 - (24.0 - BODY_SIZES[1][1])) / 16.0,
+                0.0,
+            ],
+            rotation: [1.0, 0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+            mesh: Some(create_cuboid_mesh(
+                6.0,
+                5.0,
+                BODY_SIZES[1][2],
+                TextureRegion {
+                    u_min: 20.0 / 64.0,
+                    v_min: 18.0 / 32.0,
+                    u_max: 26.0 / 64.0,
+                    v_max: 23.0 / 32.0,
+                },
+            )),
+            children: vec![],
+        },
+    );
+
+    // Set root bone to the tail segment (segment_0)
+    model.root_bone = "segment_0".to_string();
+}
+
 fn create_dragon_model(model: &mut MobModel) {
     // Body
     model.bones.insert(
@@ -3368,6 +3553,9 @@ fn add_mob_animations(model: &mut MobModel) {
         }
         EntityType::Wither => {
             add_wither_animations(model);
+        }
+        EntityType::Silverfish => {
+            add_silverfish_animations(model);
         }
         _ => {
             add_generic_animations(model);
@@ -4054,6 +4242,158 @@ fn add_slime_animations(model: &mut MobModel) {
     );
 
     add_generic_hurt_death(model);
+}
+
+fn add_silverfish_animations(model: &mut MobModel) {
+    // LCE SilverfishModel::setupAnim reference:
+    // Each segment rotates in Y and Z based on time and segment index
+    // Creates undulating wave motion along the body
+    // bodyParts[i]->yRot = sin(time * 0.9 + i) * 0.15 * r
+    // bodyParts[i]->zRot = sin(time * 0.75 + i) * 0.1 * r
+
+    // Idle animation - subtle undulating even when stationary
+    let mut idle_frames = Vec::new();
+    for i in 0..8 {
+        let time = i as f32 * 5.0; // 40 ticks per cycle
+        let r = 1.0;
+
+        let mut bone_rotations = HashMap::new();
+        for seg in 0..7 {
+            let phase_y = time * 0.9 + seg as f32;
+            let phase_z = time * 0.75 + seg as f32;
+            let y_rot = phase_y.sin() * 0.15 * r;
+            let z_rot = phase_z.sin() * 0.1 * r;
+            bone_rotations.insert(
+                format!("segment_{}", seg),
+                quat_from_euler(0.0, y_rot, z_rot),
+            );
+        }
+        // Layers follow their parent segments
+        bone_rotations.insert("layer_0".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+        bone_rotations.insert("layer_1".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+        bone_rotations.insert("layer_2".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+
+        idle_frames.push(AnimationFrame {
+            duration: 5,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Idle,
+        Animation {
+            name: "idle".to_string(),
+            frames: idle_frames,
+            loop_animation: true,
+            transition_ticks: 2,
+        },
+    );
+
+    // Walk animation - faster undulation with forward motion
+    let mut walk_frames = Vec::new();
+    for i in 0..8 {
+        let time = i as f32 * 3.0; // Faster cycle
+        let r = 1.0;
+
+        let mut bone_rotations = HashMap::new();
+        for seg in 0..7 {
+            let phase_y = time * 1.5 + seg as f32;
+            let phase_z = time * 1.2 + seg as f32;
+            let y_rot = phase_y.sin() * 0.25 * r;
+            let z_rot = phase_z.sin() * 0.15 * r;
+            bone_rotations.insert(
+                format!("segment_{}", seg),
+                quat_from_euler(0.0, y_rot, z_rot),
+            );
+        }
+        bone_rotations.insert("layer_0".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+        bone_rotations.insert("layer_1".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+        bone_rotations.insert("layer_2".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+
+        walk_frames.push(AnimationFrame {
+            duration: 3,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Walk,
+        Animation {
+            name: "walk".to_string(),
+            frames: walk_frames,
+            loop_animation: true,
+            transition_ticks: 2,
+        },
+    );
+
+    // Hurt animation - brief flash/contraction
+    model.animations.insert(
+        AnimationState::Hurt,
+        Animation {
+            name: "hurt".to_string(),
+            frames: vec![
+                AnimationFrame {
+                    duration: 2,
+                    bone_rotations: {
+                        let mut m = HashMap::new();
+                        for seg in 0..7 {
+                            m.insert(format!("segment_{}", seg), quat_from_x(0.3));
+                        }
+                        m
+                    },
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+                AnimationFrame {
+                    duration: 3,
+                    bone_rotations: HashMap::new(),
+                    bone_positions: HashMap::new(),
+                    bone_scales: HashMap::new(),
+                },
+            ],
+            loop_animation: false,
+            transition_ticks: 1,
+        },
+    );
+
+    // Death animation - segments curl up
+    let mut death_frames = Vec::new();
+    for i in 0..6 {
+        let t = i as f32 / 5.0;
+        let curl = (t * std::f32::consts::PI / 2.0).sin() * std::f32::consts::PI / 4.0;
+
+        let mut bone_rotations = HashMap::new();
+        for seg in 0..7 {
+            bone_rotations.insert(
+                format!("segment_{}", seg),
+                quat_from_euler(curl * (seg as f32 / 6.0), 0.0, 0.0),
+            );
+        }
+        bone_rotations.insert("layer_0".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+        bone_rotations.insert("layer_1".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+        bone_rotations.insert("layer_2".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+
+        death_frames.push(AnimationFrame {
+            duration: 3,
+            bone_rotations,
+            bone_positions: HashMap::new(),
+            bone_scales: HashMap::new(),
+        });
+    }
+
+    model.animations.insert(
+        AnimationState::Death,
+        Animation {
+            name: "death".to_string(),
+            frames: death_frames,
+            loop_animation: false,
+            transition_ticks: 1,
+        },
+    );
 }
 
 fn add_dragon_animations(model: &mut MobModel) {

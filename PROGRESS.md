@@ -66,3 +66,92 @@
 - **Verification Run:** All 432 workspace tests pass; `cargo fmt --all --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean (only pre-existing unknown lint warnings); `cargo deny check licenses bans sources` passes; `cargo audit` passes (only pre-existing yanked serde warnings, no vulnerabilities); `cargo check -p mclre --bin mclre` passes; `cargo check -p mclre-net --features upnp` passes.
 - **Blockers / Open Questions:** None — BowPull local rotation verification complete against LCE reference.
 - **Next Steps:** Proceed to M7 remaining work: systematic LCE mob-model parity audit, starting with remaining mobs and their model-specific animations.
+
+---
+
+### Session 39 — 2026-12-14 (M7 Start: Systematic LCE Mob-Model Parity Audit & Silverfish Implementation)
+
+#### 1. Complete Entity Inventory & Parity Matrix
+
+| Entity | LCE Reference File(s) | MCLRE Model | Geometry/UV | Animation | Tests | Status |
+|--------|----------------------|-------------|-------------|-----------|-------|--------|
+| **Player** | `HumanoidModel.cpp`, `PlayerModel.cpp` (shared) | `create_player_model` (custom) | Complete (64×64, skin layers) | Complete (Idle, Walk, Sprint, Attack, Hurt, Death, BowPull, ShieldBlock) | 13 tests | **Complete** |
+| **Zombie** | `ZombieModel.cpp` (extends HumanoidModel) | `create_humanoid_model` (shared) | Complete (64×32) | Standard humanoid animations via `add_standard_animations` | `test_zombie_skeleton_regression` | **Complete** |
+| **Skeleton** | `SkeletonModel.cpp` (extends HumanoidModel) | `create_humanoid_model` (shared) | Complete (64×32) | Standard humanoid animations | `test_zombie_skeleton_regression` | **Complete** |
+| **WitherSkeleton** | `SkeletonModel.cpp` (shared, taller) | `create_humanoid_model` (shared) | Partial (uses base humanoid, no height adjustment) | Standard humanoid | None | **Partial** |
+| **ZombiePigman** | `VillagerZombieModel.cpp` (extends HumanoidModel) | `create_humanoid_model` (shared) | Partial (uses base humanoid) | Standard humanoid | None | **Partial** |
+| **Creeper** | `CreeperModel.cpp` | `create_creeper_model` | Complete (64×32, 4 legs + body + head) | Standard + swelling animation | None | **Complete** |
+| **Spider / CaveSpider** | `SpiderModel.cpp` | `create_spider_model` | Complete (64×32, body + head + 8 legs) | Standard walk animation | None | **Complete** |
+| **Enderman** | `EndermanModel.cpp` | `create_enderman_model` | Complete (64×32, tall humanoid + held block) | Standard + block carry | None | **Complete** |
+| **Cow / Mooshroom** | `CowModel.cpp` (extends QuadrupedModel) | `create_cow_model` | Complete (64×32, quadruped base) | Standard quadruped walk | None | **Complete** |
+| **Pig** | `PigModel.cpp` (extends QuadrupedModel) | `create_pig_model` | Complete (64×32, quadruped base + saddle) | Standard quadruped walk | None | **Complete** |
+| **Sheep** | `SheepModel.cpp` / `SheepFurModel.cpp` | `create_sheep_model` | Complete (64×32, quadruped + wool layer) | Standard quadruped walk | None | **Complete** |
+| **Chicken** | `ChickenModel.cpp` | `create_chicken_model` | Complete (64×32, body + head + legs + wings) | Standard walk + wing flap | None | **Complete** |
+| **Wolf** | `WolfModel.cpp` (extends QuadrupedModel) | `create_wolf_model` | Complete (64×32, quadruped + tail states) | Standard quadruped walk | None | **Complete** |
+| **Villager** | `VillagerModel.cpp` | `create_villager_model` (scaled humanoid) | **Incorrect** — LCE has distinct nose, single arms part, different UVs | Standard humanoid (wrong) | None | **Partial** |
+| **Witch** | `WitchModel.cpp` (extends VillagerModel) | Falls to `create_simple_box_model` | **Missing** — LCE: villager base + mole + 4-part hat (64×128) | **Missing** — nose wiggle, hat, potion drinking | None | **Missing** |
+| **Silverfish** | `SilverfishModel.cpp` | Falls to `create_simple_box_model` | **Missing** — LCE: 7 body segments (3,2,2 → 1,1,2) + 3 body layers, specific UVs (64×32) | **Missing** — undulating segment animation | None | **Missing** |
+| **Squid** | `SquidModel.cpp` | Falls to `create_simple_box_model` | **Missing** — LCE: body (12×16×12) + 8 tentacles (2×18×2), UVs at (0,0) and (48,0) | **Missing** — tentacle wave via `bob` | None | **Missing** |
+| **Bat** | `BatModel.cpp` | Falls to `create_simple_box_model` | **Missing** — LCE: head+ears, body+wing membrane, wing tips (64×64) | **Missing** — flight wing flap, resting pose | None | **Missing** |
+| **Ghast** | `GhastModel.cpp` | `create_ghast_model` | Partial (body + 9 tentacles, but UVs generic) | Standard (tentacle wave) | None | **Partial** |
+| **Blaze** | `BlazeModel.cpp` | `create_blaze_model` | Partial (head + 12 rods, UVs generic) | Standard (rod rotation) | None | **Partial** |
+| **Slime / MagmaCube** | `SlimeModel.cpp` / `LavaSlimeModel.cpp` | `create_slime_model` | Partial (cube segments, no layered rendering) | Standard (squish animation) | None | **Partial** |
+| **EnderDragon** | `DragonModel.cpp` | `create_dragon_model` | Partial (complex multi-part, simplified) | Partial | None | **Partial** |
+| **Wither** | `WitherBossModel.cpp` | `create_wither_model` | Partial (3 heads + body, simplified) | Partial | None | **Partial** |
+| **Projectiles** (Arrow, Snowball, Fireball, EnderPearl, Egg, EyeOfEnder, Potion, ExpBottle, FireworkRocket) | Various (simple models) | Falls to `create_simple_box_model` | **Missing** — simple billboards/cubes | N/A | None | **Missing** |
+| **Vehicles** (Boat, Minecart variants) | `BoatModel.cpp`, `MinecartModel.cpp`, `ChestModel.cpp` | Falls to `create_simple_box_model` | **Missing** — specific geometry | N/A | None | **Missing** |
+| **Other** (ItemEntity, ExpOrb, Lightning, FallingBlock, ArmorStand, EndCrystal, LeashKnot, Painting, ItemFrame) | Various | Falls to `create_simple_box_model` | **Missing** | N/A | None | **Missing** |
+
+**Status Definitions:**
+- **Complete**: Geometry, UVs, bone hierarchy, and animations all match LCE reference within tolerance.
+- **Partial**: Model exists but has significant deviations (wrong proportions, missing parts, generic UVs, incomplete animations).
+- **Missing**: Falls back to `create_simple_box_model` (single untextured cube) — no LCE-faithful implementation.
+- **Not Applicable**: Entity doesn't require a 3D model (e.g., lightning bolt is a particle effect).
+
+#### LCE Reference Files Inspected
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/HumanoidModel.cpp` — Base humanoid (Player, Zombie, Skeleton)
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/ZombieModel.cpp` — Zombie (uses HumanoidModel)
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/SkeletonModel.cpp` — Skeleton (uses HumanoidModel)
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/CreeperModel.cpp` — Creeper
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/SpiderModel.cpp` — Spider
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/EndermanModel.cpp` — Enderman
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/QuadrupedModel.cpp` — Base for Cow, Pig, Sheep, Wolf
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/CowModel.cpp` — Cow
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/PigModel.cpp` — Pig
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/SheepModel.cpp`, `SheepFurModel.cpp` — Sheep
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/ChickenModel.cpp` — Chicken
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/WolfModel.cpp` — Wolf
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/VillagerModel.cpp` — Villager (nose, single arms part, 64×64)
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/WitchModel.cpp` — Witch (extends Villager, adds mole + 4-part hat, 64×128)
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/SilverfishModel.cpp` — Silverfish (7 segments, 3 layers, specific UVs)
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/SquidModel.cpp` — Squid (body + 8 tentacles)
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/BatModel.cpp` — Bat (head+ears, body, wings with tips, resting pose)
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/GhastModel.cpp` — Ghast
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/BlazeModel.cpp` — Blaze
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/SlimeModel.cpp` — Slime
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/DragonModel.cpp` — Ender Dragon
+- `reference/lce-141217/MinecraftConsoles-141217/Minecraft.Client/WitherBossModel.cpp` — Wither
+
+#### 2. First Implementation Target: Silverfish
+
+**Why Silverfish?**
+1. **Uses generic fallback** — Currently renders as a single untextured cube (`create_simple_box_model`).
+2. **Unique, well-documented LCE model** — `SilverfishModel.cpp` defines 7 body segments with exact dimensions, UV coordinates, and a distinctive undulating animation.
+3. **Self-contained** — Doesn't depend on other incomplete models (unlike Witch which needs correct Villager first).
+4. **High visual impact** — Silverfish's segmented body is iconic; a cube is unrecognizable.
+5. **Clear reference** — BODY_SIZES, BODY_TEXS, zPlacement, and animation logic are all explicitly defined in the reference.
+
+**LCE SilverfishModel.cpp Key Data:**
+- **Texture**: 64×32
+- **Body segments (7)**: Sizes `[[3,2,2], [4,3,2], [6,4,3], [3,3,3], [2,2,3], [2,1,2], [1,1,2]]` (w,h,d)
+- **Segment UVs**: `[[0,0], [0,4], [0,9], [0,16], [0,22], [11,0], [13,4]]`
+- **Body layers (3)**: Extra decorative layers on segments 2, 4, 1
+- **Animation**: Each segment rotates in Y and Z based on `time` and segment index, creating wave motion
+
+#### 3. Implementation Plan
+- Add `create_silverfish_model` function in `crates/render/src/mob_model.rs`
+- Register in `create_standard_mob_model` match arm for `EntityType::Silverfish`
+- Implement 7-segment bone hierarchy with correct dimensions, pivots, and UVs
+- Add 3 body layer bones as children of appropriate segments
+- Add Silverfish-specific animation in `add_standard_animations` (or new `add_silverfish_animations`)
+- Add regression tests in `crates/client/src/replicated_entities.rs`

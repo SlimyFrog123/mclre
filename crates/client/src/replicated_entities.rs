@@ -2647,4 +2647,395 @@ mod tests {
             AnimationState::Walk
         );
     }
+
+    #[test]
+    fn test_silverfish_model_geometry_and_uvs() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Silverfish,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let model = model_registry.get_or_default(EntityType::Silverfish);
+
+        // Verify 7 body segments exist
+        for i in 0..7 {
+            let seg_name = format!("segment_{}", i);
+            assert!(
+                model.bones.contains_key(&seg_name),
+                "Missing segment: {}",
+                seg_name
+            );
+        }
+
+        // Verify body layers exist
+        assert!(model.bones.contains_key("layer_0"), "Missing layer_0");
+        assert!(model.bones.contains_key("layer_1"), "Missing layer_1");
+        assert!(model.bones.contains_key("layer_2"), "Missing layer_2");
+
+        // Verify parent-child hierarchy: segment_0 -> segment_1 -> ... -> segment_6
+        for i in 0..6 {
+            let child = model.bones.get(&format!("segment_{}", i + 1)).unwrap();
+            let parent = model.bones.get(&format!("segment_{}", i)).unwrap();
+            assert_eq!(
+                child.parent,
+                Some(format!("segment_{}", i)),
+                "segment_{} parent incorrect",
+                i + 1
+            );
+        }
+
+        // Layers parented to correct segments
+        assert_eq!(
+            model.bones.get("layer_0").unwrap().parent,
+            Some("segment_2".to_string())
+        );
+        assert_eq!(
+            model.bones.get("layer_1").unwrap().parent,
+            Some("segment_4".to_string())
+        );
+        assert_eq!(
+            model.bones.get("layer_2").unwrap().parent,
+            Some("segment_1".to_string())
+        );
+
+        // Verify root bone is segment_0 (tail)
+        assert_eq!(model.root_bone, "segment_0");
+
+        // Verify segment dimensions match LCE BODY_SIZES via vertex bounds
+        // LCE: {{3,2,2}, {4,3,2}, {6,4,3}, {3,3,3}, {2,2,3}, {2,1,2}, {1,1,2}}
+        // MCLRE uses 1/16 block units, so dimensions are in 1/16 blocks
+        // Each segment is a cuboid; check vertex positions span expected range
+        let expected_sizes = [
+            (3.0, 2.0, 2.0),
+            (4.0, 3.0, 2.0),
+            (6.0, 4.0, 3.0),
+            (3.0, 3.0, 3.0),
+            (2.0, 2.0, 3.0),
+            (2.0, 1.0, 2.0),
+            (1.0, 1.0, 2.0),
+        ];
+        for (i, (exp_w, exp_h, exp_d)) in expected_sizes.iter().enumerate() {
+            let seg = model.bones.get(&format!("segment_{}", i)).unwrap();
+            if let Some(mesh) = &seg.mesh {
+                // Check texture_region UV spans match expected dimensions
+                if let Some(tex) = mesh.texture_region {
+                    eprintln!(
+                        "segment_{} texture_region: u_min={}, u_max={}, v_min={}, v_max={}",
+                        i, tex.u_min, tex.u_max, tex.v_min, tex.v_max
+                    );
+                    let u_span = tex.u_max - tex.u_min;
+                    let v_span = tex.v_max - tex.v_min;
+                    // UV span should be proportional to width/height in 64x32 texture
+                    // u spans width/64, v spans height/32
+                    let expected_u = *exp_w / 64.0;
+                    let expected_v = *exp_h / 32.0;
+                    assert!(
+                        (u_span - expected_u).abs() < 0.01,
+                        "segment_{} u_span: expected {}, got {}",
+                        i,
+                        expected_u,
+                        u_span
+                    );
+                    assert!(
+                        (v_span - expected_v).abs() < 0.01,
+                        "segment_{} v_span: expected {}, got {}",
+                        i,
+                        expected_v,
+                        v_span
+                    );
+                } else {
+                    eprintln!("segment_{} mesh.texture_region is None!", i);
+                }
+                // Check vertex count (each cuboid has 24 vertices = 6 faces * 4)
+                assert_eq!(
+                    mesh.vertices.len(),
+                    24,
+                    "segment_{} should have 24 vertices",
+                    i
+                );
+                // Check vertex positions span expected dimensions (local space, before transform)
+                // Vertices are centered at origin with half-extents w/2, h, d/2
+                let mut min_x = f32::INFINITY;
+                let mut max_x = f32::NEG_INFINITY;
+                let mut min_y = f32::INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+                let mut min_z = f32::INFINITY;
+                let mut max_z = f32::NEG_INFINITY;
+                for v in &mesh.vertices {
+                    min_x = min_x.min(v.position[0]);
+                    max_x = max_x.max(v.position[0]);
+                    min_y = min_y.min(v.position[1]);
+                    max_y = max_y.max(v.position[1]);
+                    min_z = min_z.min(v.position[2]);
+                    max_z = max_z.max(v.position[2]);
+                }
+                let w = max_x - min_x;
+                let h = max_y - min_y;
+                let d = max_z - min_z;
+                assert!(
+                    (w - *exp_w).abs() < 0.01,
+                    "segment_{} width: expected {}, got {}",
+                    i,
+                    exp_w,
+                    w
+                );
+                assert!(
+                    (h - *exp_h).abs() < 0.01,
+                    "segment_{} height: expected {}, got {}",
+                    i,
+                    exp_h,
+                    h
+                );
+                assert!(
+                    (d - *exp_d).abs() < 0.01,
+                    "segment_{} depth: expected {}, got {}",
+                    i,
+                    exp_d,
+                    d
+                );
+            } else {
+                panic!("segment_{} missing mesh", i);
+            }
+        }
+
+        // Verify texture layer is correct (should be 17 for Silverfish per get_texture_layer)
+        assert_eq!(model.texture_layer, 17);
+    }
+
+    #[test]
+    fn test_silverfish_animation_idle_undulation() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Silverfish,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let model = model_registry.get_or_default(EntityType::Silverfish);
+
+        // Verify Idle animation exists and has multiple frames for undulation
+        assert!(model.animations.contains_key(&AnimationState::Idle));
+        let idle_anim = model.animations.get(&AnimationState::Idle).unwrap();
+        assert_eq!(idle_anim.name, "idle");
+        assert!(idle_anim.loop_animation);
+        assert!(
+            idle_anim.frames.len() >= 4,
+            "Idle should have multiple frames for undulation"
+        );
+
+        // Verify Walk animation exists
+        assert!(model.animations.contains_key(&AnimationState::Walk));
+        let walk_anim = model.animations.get(&AnimationState::Walk).unwrap();
+        assert_eq!(walk_anim.name, "walk");
+        assert!(walk_anim.loop_animation);
+        assert!(walk_anim.frames.len() >= 4);
+
+        // Verify Hurt and Death animations exist
+        assert!(model.animations.contains_key(&AnimationState::Hurt));
+        assert!(model.animations.contains_key(&AnimationState::Death));
+    }
+
+    #[test]
+    fn test_silverfish_idle_animation_progression() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Silverfish,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let model = model_registry.get_or_default(EntityType::Silverfish);
+
+        // Start in Idle state
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Idle
+        );
+
+        // Apply Walk state
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+
+        // Tick a few times to advance animation
+        for _ in 0..10 {
+            store.tick_animations(0, &model_registry);
+        }
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Walk
+        );
+        assert!(entity.animation_controller.current_frame > 0);
+
+        // Get local transforms - verify segments have non-zero rotations (undulating)
+        let local_transforms = entity
+            .animation_controller
+            .get_local_bone_transforms(&model);
+
+        // At least some segments should have non-identity rotation during walk
+        let mut has_rotation = false;
+        for seg in 0..7 {
+            let transform = local_transforms.get(&format!("segment_{}", seg)).unwrap();
+            if transform.1 != [1.0, 0.0, 0.0, 0.0] {
+                has_rotation = true;
+                break;
+            }
+        }
+        assert!(
+            has_rotation,
+            "Walk animation should produce non-identity segment rotations"
+        );
+
+        // Transition back to Idle
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Idle)
+            .unwrap();
+
+        for _ in 0..10 {
+            store.tick_animations(0, &model_registry);
+        }
+
+        let entity = store.get_entity(0, 1).unwrap();
+        assert_eq!(
+            entity.animation_controller.current_state,
+            AnimationState::Idle
+        );
+    }
+
+    #[test]
+    fn test_silverfish_mesh_generation() {
+        let store = ReplicatedEntityStore::new();
+        let metadata = EntityMetadata {
+            entity_id: 1,
+            metadata: Vec::new(),
+        };
+        let model_registry = Arc::new(mclre_render::MobModelRegistry::new());
+        store
+            .add_spawn_living(
+                0,
+                1,
+                Uuid::nil(),
+                EntityType::Silverfish,
+                100 * 32,
+                64 * 32,
+                100 * 32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                metadata,
+                Arc::clone(&model_registry),
+            )
+            .unwrap();
+
+        let model = model_registry.get_or_default(EntityType::Silverfish);
+        let entity = store.get_entity(0, 1).unwrap();
+
+        // Generate mesh at idle
+        let (vertices, indices) =
+            generate_mob_mesh(&model, &entity.animation_controller, model.texture_layer);
+
+        // Should have vertices from all 7 segments + 3 layers = 10 parts
+        // Each cuboid has 24 vertices (6 faces * 4), but some may be culled
+        // At minimum should have substantial vertex count
+        assert!(
+            vertices.len() > 100,
+            "Silverfish mesh should have substantial vertices, got {}",
+            vertices.len()
+        );
+        assert!(!indices.is_empty(), "Silverfish mesh should have indices");
+
+        // Apply Walk and generate mesh again
+        store
+            .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::Walk)
+            .unwrap();
+        for _ in 0..5 {
+            store.tick_animations(0, &model_registry);
+        }
+
+        let entity = store.get_entity(0, 1).unwrap();
+        let (walk_vertices, walk_indices) =
+            generate_mob_mesh(&model, &entity.animation_controller, model.texture_layer);
+
+        // Mesh should still be valid
+        assert!(walk_vertices.len() > 100);
+        assert!(!walk_indices.is_empty());
+
+        // Vertex positions should differ due to animation (undulation)
+        let mut differs = false;
+        for (a, b) in vertices.iter().zip(walk_vertices.iter()) {
+            if a.position != b.position {
+                differs = true;
+                break;
+            }
+        }
+        assert!(
+            differs,
+            "Walk mesh should differ from idle mesh due to segment rotation"
+        );
+    }
 }
