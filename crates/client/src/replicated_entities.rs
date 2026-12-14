@@ -1872,12 +1872,9 @@ mod tests {
         // - Quaternion format: [w, x, y, z] where x=index 1, y=index 2, z=index 3
 
         // Note: Due to body lean (x rotation) composing with arm local rotations,
-        // the world-space y components don't directly match local y rotations.
+        // the world-space quaternion components don't directly match local Euler angles.
         // The key behavioral assertions are: mesh differs from idle, arms not in idle pose.
-        // Both arms should differ from idle pose
-        let idle_quat = [1.0, 0.0, 0.0, 0.0];
-        assert_ne!(left_arm_transform.1, idle_quat);
-        assert_ne!(right_arm_transform.1, idle_quat);
+        // Both arms should differ from idle pose (already asserted above)
 
         // Generated mesh should differ from idle
         assert!(
@@ -2040,6 +2037,12 @@ mod tests {
         assert!(first_frame > 0);
         assert!(first_time > 0);
 
+        // Capture pose before repeated packet
+        let pre_repeat_transforms: std::collections::HashMap<String, BoneTransform> =
+            entity.animation_controller.get_bone_transforms(&model);
+        let pre_left_arm = pre_repeat_transforms.get("left_arm").unwrap();
+        let pre_right_arm = pre_repeat_transforms.get("right_arm").unwrap();
+
         // Apply BowPull state again (repeated packet)
         store
             .apply_animation_state(0, 1, mclre_protocol::play::EntityAnimationState::BowPull)
@@ -2049,6 +2052,28 @@ mod tests {
         // Frame and time_in_state should not reset
         assert_eq!(entity.animation_controller.current_frame, first_frame);
         assert_eq!(entity.animation_controller.time_in_state, first_time);
+
+        // Pose should not jump back to initial state
+        let post_repeat_transforms: std::collections::HashMap<String, BoneTransform> =
+            entity.animation_controller.get_bone_transforms(&model);
+        let post_left_arm = post_repeat_transforms.get("left_arm").unwrap();
+        let post_right_arm = post_repeat_transforms.get("right_arm").unwrap();
+
+        // Pose should be stable (within floating-point tolerance)
+        fn quat_eq(a: &[f32; 4], b: &[f32; 4], eps: f32) -> bool {
+            (a[0] - b[0]).abs() < eps
+                && (a[1] - b[1]).abs() < eps
+                && (a[2] - b[2]).abs() < eps
+                && (a[3] - b[3]).abs() < eps
+        }
+        assert!(
+            quat_eq(&post_left_arm.1, &pre_left_arm.1, 1e-5),
+            "Left arm pose jumped"
+        );
+        assert!(
+            quat_eq(&post_right_arm.1, &pre_right_arm.1, 1e-5),
+            "Right arm pose jumped"
+        );
 
         // Continue ticking - animation should continue normally
         for _ in 0..4 {
