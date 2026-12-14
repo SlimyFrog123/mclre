@@ -2678,6 +2678,27 @@ mod tests {
 
         let model = model_registry.get_or_default(EntityType::Silverfish);
 
+        // LCE Silverfish BODY_SIZES (matching SilverfishModel.cpp lines 7-23)
+        const BODY_SIZES: [[f32; 3]; 7] = [
+            [3.0, 2.0, 2.0],
+            [4.0, 3.0, 2.0],
+            [6.0, 4.0, 3.0],
+            [3.0, 3.0, 3.0],
+            [2.0, 2.0, 3.0],
+            [2.0, 1.0, 2.0],
+            [1.0, 1.0, 2.0],
+        ];
+
+        // Compute zPlacement matching LCE reference (SilverfishModel.cpp lines 46-57)
+        let mut z_placement = [0.0; 7];
+        let mut placement = -3.5;
+        for i in 0..7 {
+            z_placement[i] = placement;
+            if i < 6 {
+                placement += (BODY_SIZES[i][2] + BODY_SIZES[i + 1][2]) * 0.5;
+            }
+        }
+
         // Verify 7 body segments exist
         for i in 0..7 {
             let seg_name = format!("segment_{}", i);
@@ -2693,30 +2714,66 @@ mod tests {
         assert!(model.bones.contains_key("layer_1"), "Missing layer_1");
         assert!(model.bones.contains_key("layer_2"), "Missing layer_2");
 
-        // Verify parent-child hierarchy: segment_0 -> segment_1 -> ... -> segment_6
-        for i in 0..6 {
-            let child = model.bones.get(&format!("segment_{}", i + 1)).unwrap();
-            let parent = model.bones.get(&format!("segment_{}", i)).unwrap();
+        // Verify segments are independent siblings (parent: None) per LCE reference
+        // LCE bodyParts are all direct children of the model root, positioned via setPos
+        for i in 0..7 {
+            let seg = model.bones.get(&format!("segment_{}", i)).unwrap();
             assert_eq!(
-                child.parent,
-                Some(format!("segment_{}", i)),
-                "segment_{} parent incorrect",
-                i + 1
+                seg.parent, None,
+                "segment_{} should have no parent (independent sibling)",
+                i
             );
         }
 
-        // Layers parented to correct segments
-        assert_eq!(
-            model.bones.get("layer_0").unwrap().parent,
-            Some("segment_2".to_string())
+        // Verify layers are also independent siblings (parent: None) per LCE reference
+        // LCE bodyLayers are separate ModelParts positioned via setPos, not hierarchy children
+        for layer in 0..3 {
+            let layer_bone = model.bones.get(&format!("layer_{}", layer)).unwrap();
+            assert_eq!(
+                layer_bone.parent, None,
+                "layer_{} should have no parent (independent sibling)",
+                layer
+            );
+        }
+
+        // Verify layers are positioned at their LCE-specified absolute coordinates
+        // LCE bodyLayers setPos differs from their reference segments (different heights)
+        // Layer 0: setPos(0, 24-8, zPlacement[2]) -> y=1.0, z=zPlacement[2]/16
+        // Segment 2: setPos(0, 24-4, zPlacement[2]) -> y=1.25, z=zPlacement[2]/16
+        // Layer 1: setPos(0, 24-4, zPlacement[4]) -> y=1.25, z=zPlacement[4]/16
+        // Layer 2: setPos(0, 24-5, zPlacement[1]) -> y=1.1875, z=zPlacement[1]/16
+        let layer0 = model.bones.get("layer_0").unwrap();
+        let layer1 = model.bones.get("layer_1").unwrap();
+        let layer2 = model.bones.get("layer_2").unwrap();
+
+        // Layer 0: y = (24-8)/16 = 1.0, z = zPlacement[2]/16
+        assert!(
+            (layer0.position[1] - 1.0).abs() < 0.001,
+            "layer_0 y should be 1.0"
         );
-        assert_eq!(
-            model.bones.get("layer_1").unwrap().parent,
-            Some("segment_4".to_string())
+        assert!(
+            (layer0.position[2] - z_placement[2] / 16.0).abs() < 0.001,
+            "layer_0 z should match zPlacement[2]"
         );
-        assert_eq!(
-            model.bones.get("layer_2").unwrap().parent,
-            Some("segment_1".to_string())
+
+        // Layer 1: y = (24-4)/16 = 1.25, z = zPlacement[4]/16
+        assert!(
+            (layer1.position[1] - 1.25).abs() < 0.001,
+            "layer_1 y should be 1.25"
+        );
+        assert!(
+            (layer1.position[2] - z_placement[4] / 16.0).abs() < 0.001,
+            "layer_1 z should match zPlacement[4]"
+        );
+
+        // Layer 2: y = (24-5)/16 = 1.1875, z = zPlacement[1]/16
+        assert!(
+            (layer2.position[1] - 1.1875).abs() < 0.001,
+            "layer_2 y should be 1.1875"
+        );
+        assert!(
+            (layer2.position[2] - z_placement[1] / 16.0).abs() < 0.001,
+            "layer_2 z should match zPlacement[1]"
         );
 
         // Verify root bone is segment_0 (tail)
@@ -2853,14 +2910,17 @@ mod tests {
 
         let model = model_registry.get_or_default(EntityType::Silverfish);
 
-        // Verify Idle animation exists and has multiple frames for undulation
+        // Verify Idle animation exists and is static (single frame) per LCE reference
+        // LCE setupAnim multiplies movement by r (limbSwingAmount), which is 0 when idle
         assert!(model.animations.contains_key(&AnimationState::Idle));
         let idle_anim = model.animations.get(&AnimationState::Idle).unwrap();
         assert_eq!(idle_anim.name, "idle");
         assert!(idle_anim.loop_animation);
-        assert!(
-            idle_anim.frames.len() >= 4,
-            "Idle should have multiple frames for undulation"
+        // Idle is static (r=0), so single frame with identity transforms
+        assert_eq!(
+            idle_anim.frames.len(),
+            1,
+            "Idle should have single static frame (r=0 in LCE)"
         );
 
         // Verify Walk animation exists
@@ -2905,12 +2965,26 @@ mod tests {
 
         let model = model_registry.get_or_default(EntityType::Silverfish);
 
-        // Start in Idle state
+        // Start in Idle state (static pose, r=0)
         let entity = store.get_entity(0, 1).unwrap();
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Idle
         );
+
+        // Verify idle pose has identity transforms
+        let idle_transforms = entity
+            .animation_controller
+            .get_local_bone_transforms(&model);
+        for seg in 0..7 {
+            let transform = idle_transforms.get(&format!("segment_{}", seg)).unwrap();
+            assert_eq!(
+                transform.1,
+                [1.0, 0.0, 0.0, 0.0],
+                "segment_{} should be identity at idle",
+                seg
+            );
+        }
 
         // Apply Walk state
         store
@@ -2962,6 +3036,20 @@ mod tests {
             entity.animation_controller.current_state,
             AnimationState::Idle
         );
+
+        // Verify idle pose returns to identity transforms
+        let idle_transforms = entity
+            .animation_controller
+            .get_local_bone_transforms(&model);
+        for seg in 0..7 {
+            let transform = idle_transforms.get(&format!("segment_{}", seg)).unwrap();
+            assert_eq!(
+                transform.1,
+                [1.0, 0.0, 0.0, 0.0],
+                "segment_{} should return to identity at idle",
+                seg
+            );
+        }
     }
 
     #[test]

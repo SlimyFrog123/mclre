@@ -3072,13 +3072,16 @@ fn create_slime_model(model: &mut MobModel) {
 }
 
 fn create_silverfish_model(model: &mut MobModel) {
-    // LCE SilverfishModel.cpp reference:
+    // LCE SilverfishModel.cpp reference (SilverfishModel.cpp lines 7-112):
     // Texture: 64x32
-    // 7 body segments with specific sizes and UV coordinates
+    // 7 body segments (bodyParts) with specific sizes and UV coordinates
     // BODY_SIZES[7][3] = {{3,2,2}, {4,3,2}, {6,4,3}, {3,3,3}, {2,2,3}, {2,1,2}, {1,1,2}}
     // BODY_TEXS[7][2] = {{0,0}, {0,4}, {0,9}, {0,16}, {0,22}, {11,0}, {13,4}}
-    // 3 body layers on segments 2, 4, 1 (0-indexed: 2, 4, 1)
-    // Animation: segments undulate in Y and Z rotation based on time
+    // Segments are INDEPENDENT siblings (not a parent-child chain!)
+    // Each segment positioned via setPos(0, 24 - h, placement)
+    // zPlacement computed from cumulative half-depths
+    // 3 body layers (bodyLayers) attached to segments 2, 4, 1
+    // Animation: setupAnim applies yRot and x translation per segment
 
     const BODY_SIZES: [[f32; 3]; 7] = [
         [3.0, 2.0, 2.0], // segment 0 (tail)
@@ -3100,7 +3103,8 @@ fn create_silverfish_model(model: &mut MobModel) {
         [13.0, 4.0], // segment 6
     ];
 
-    // Compute zPlacement for each segment (LCE logic)
+    // Compute zPlacement for each segment (LCE logic, lines 46-57)
+    // placement starts at -3.5, each step adds (current_depth + next_depth) * 0.5
     let mut z_placement = [0.0; 7];
     let mut placement = -3.5;
     for i in 0..7 {
@@ -3110,27 +3114,18 @@ fn create_silverfish_model(model: &mut MobModel) {
         }
     }
 
-    // Create 7 body segments as a chain: segment 0 (tail) -> segment 6 (head)
-    // Each segment is a child of the previous one
-    let mut prev_segment: Option<String> = None;
-
+    // Create 7 body segments as INDEPENDENT SIBLINGS (parent: None)
+    // LCE bodyParts are all direct children of the model root, positioned via setPos
     for i in 0..7 {
         let seg_name = format!("segment_{}", i);
         let [w, h, d] = BODY_SIZES[i];
         let [tex_u, tex_v] = BODY_TEXS[i];
 
-        // Position: segments are placed along Z axis
-        // The first segment (tail) is at z_placement[0], each subsequent segment
-        // is positioned relative to its parent
-        let pos_z = if i == 0 {
-            z_placement[0] / 16.0 // Convert to block units
-        } else {
-            (z_placement[i] - z_placement[i - 1]) / 16.0
-        };
-
-        // Y position: bottom of segment at y=24 in LCE coords (1.5 blocks up)
-        // LCE: setPos(0, 24 - h, placement) -> y = (24 - h) / 16
+        // Absolute positions matching LCE setPos(0, 24 - h, placement)
+        // LCE coords are in 1/16 block units; convert to blocks by dividing by 16
+        let pos_x = 0.0;
         let pos_y = (24.0 - h) / 16.0;
+        let pos_z = z_placement[i] / 16.0;
 
         let mesh = create_cuboid_mesh(
             w,
@@ -3144,49 +3139,46 @@ fn create_silverfish_model(model: &mut MobModel) {
             },
         );
 
-        let mut children = Vec::new();
-        if i < 6 {
-            children.push(format!("segment_{}", i + 1));
-        }
-
         model.bones.insert(
             seg_name.clone(),
             Bone {
                 name: seg_name.clone(),
-                parent: prev_segment.clone(),
-                position: [0.0, pos_y, pos_z],
+                parent: None, // All segments are siblings (no parent-child chain)
+                position: [pos_x, pos_y, pos_z],
                 rotation: [1.0, 0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
                 mesh: Some(mesh),
-                children,
+                children: vec![],
             },
         );
-
-        prev_segment = Some(seg_name);
     }
 
-    // Add 3 body layers (decorative) as children of specific segments
-    // Layer 0 on segment 2 (index 2), size 10x8x3 at UV (20,0)
-    // Layer 1 on segment 4 (index 4), size 6x4x3 at UV (20,11)
-    // Layer 2 on segment 1 (index 1), size 6x5x2 at UV (20,18)
+    // Add 3 body layers (decorative) as INDEPENDENT SIBLINGS
+    // LCE bodyLayers are separate ModelParts positioned via setPos
+    // Layer 0: on segment 2 (index 2), size 10x8x3 at UV (20,0)
+    //   setPos(0, 24 - 8, zPlacement[2]) -> pos_y = (24-8)/16 = 1.0, pos_z = zPlacement[2]/16
+    // Layer 1: on segment 4 (index 4), size 6x4x3 at UV (20,11)
+    //   setPos(0, 24 - 4, zPlacement[4]) -> pos_y = (24-4)/16 = 1.25, pos_z = zPlacement[4]/16
+    // Layer 2: on segment 1 (index 1), size 6x5x2 at UV (20,18) -- note: uses BODY_SIZES[1][2] for depth!
+    //   setPos(0, 24 - 5, zPlacement[1]) -> pos_y = (24-5)/16 = 1.1875, pos_z = zPlacement[1]/16
 
-    // Layer 0
+    // Layer 0 (attached to segment 2)
     model.bones.insert(
         "layer_0".to_string(),
         Bone {
             name: "layer_0".to_string(),
-            parent: Some("segment_2".to_string()),
+            parent: None, // Independent sibling
             position: [
                 0.0,
-                (24.0 - 8.0 - (24.0 - BODY_SIZES[2][1])) / 16.0,
-                0.0,
+                1.0, // (24.0 - 8.0) / 16.0 = 1.0 blocks
+                z_placement[2] / 16.0,
             ],
             rotation: [1.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
             mesh: Some(create_cuboid_mesh(
                 10.0,
                 8.0,
-                BODY_SIZES[2][2],
+                BODY_SIZES[2][2], // depth matches segment 2 (3)
                 TextureRegion {
                     u_min: 20.0 / 64.0,
                     v_min: 0.0 / 32.0,
@@ -3198,23 +3190,23 @@ fn create_silverfish_model(model: &mut MobModel) {
         },
     );
 
-    // Layer 1
+    // Layer 1 (attached to segment 4)
     model.bones.insert(
         "layer_1".to_string(),
         Bone {
             name: "layer_1".to_string(),
-            parent: Some("segment_4".to_string()),
+            parent: None, // Independent sibling
             position: [
                 0.0,
-                (24.0 - 4.0 - (24.0 - BODY_SIZES[4][1])) / 16.0,
-                0.0,
+                1.25, // (24.0 - 4.0) / 16.0 = 1.25 blocks
+                z_placement[4] / 16.0,
             ],
             rotation: [1.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
             mesh: Some(create_cuboid_mesh(
                 6.0,
                 4.0,
-                BODY_SIZES[4][2],
+                BODY_SIZES[4][2], // depth matches segment 4 (3)
                 TextureRegion {
                     u_min: 20.0 / 64.0,
                     v_min: 11.0 / 32.0,
@@ -3226,23 +3218,24 @@ fn create_silverfish_model(model: &mut MobModel) {
         },
     );
 
-    // Layer 2
+    // Layer 2 (attached to segment 1)
+    // Note: LCE uses BODY_SIZES[1][2] for depth (segment 1 depth = 2)
     model.bones.insert(
         "layer_2".to_string(),
         Bone {
             name: "layer_2".to_string(),
-            parent: Some("segment_1".to_string()),
+            parent: None, // Independent sibling
             position: [
                 0.0,
-                (24.0 - 5.0 - (24.0 - BODY_SIZES[1][1])) / 16.0,
-                0.0,
+                1.1875, // (24.0 - 5.0) / 16.0 = 1.1875 blocks
+                z_placement[1] / 16.0,
             ],
             rotation: [1.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
             mesh: Some(create_cuboid_mesh(
                 6.0,
                 5.0,
-                BODY_SIZES[1][2],
+                BODY_SIZES[1][2], // depth matches segment 1 (2) -- LCE line 67
                 TextureRegion {
                     u_min: 20.0 / 64.0,
                     v_min: 18.0 / 32.0,
@@ -3254,7 +3247,7 @@ fn create_silverfish_model(model: &mut MobModel) {
         },
     );
 
-    // Set root bone to the tail segment (segment_0)
+    // Root bone is segment_0 (tail) for rendering order
     model.root_bone = "segment_0".to_string();
 }
 
@@ -4245,38 +4238,89 @@ fn add_slime_animations(model: &mut MobModel) {
 }
 
 fn add_silverfish_animations(model: &mut MobModel) {
-    // LCE SilverfishModel::setupAnim reference:
-    // Each segment rotates in Y and Z based on time and segment index
-    // Creates undulating wave motion along the body
-    // bodyParts[i]->yRot = sin(time * 0.9 + i) * 0.15 * r
-    // bodyParts[i]->zRot = sin(time * 0.75 + i) * 0.1 * r
+    // LCE SilverfishModel.cpp reference (SilverfishModel.cpp lines 99-112):
+    // void setupAnim(float time, float r, float bob, float yRot, float xRot, float scale, shared_ptr<Entity> entity, ...)
+    // {
+    //   for (unsigned int i = 0; i < bodyParts.length; i++)
+    //   {
+    //     bodyParts[i]->yRot = Mth::cos(bob * .9f + i * .15f * PI) * PI * .05f * (1 + abs((int)i - 2));
+    //     bodyParts[i]->x = Mth::sin(bob * .9f + i * .15f * PI) * PI * .2f * abs((int)i - 2);
+    //   }
+    //   bodyLayers[0]->yRot = bodyParts[2]->yRot;
+    //   bodyLayers[1]->yRot = bodyParts[4]->yRot;
+    //   bodyLayers[1]->x = bodyParts[4]->x;
+    //   bodyLayers[2]->yRot = bodyParts[1]->yRot;
+    //   bodyLayers[2]->x = bodyParts[1]->x;
+    // }
+    //
+    // Key observations:
+    // - "bob" is the walk cycle parameter (limbSwing, 0 to 2*PI over a walk cycle)
+    // - "r" is the movement speed factor (limbSwingAmount, 0 when idle, 1 when walking)
+    // - Y rotation (yRot): cos(bob * 0.9 + i * 0.15 * PI) * PI * 0.05 * (1 + |i - 2|)
+    // - X translation (x): sin(bob * 0.9 + i * 0.15 * PI) * PI * 0.2 * |i - 2|
+    // - Segment 2 (index 2, the largest) has maximum amplitude (factor 1.0)
+    // - Segments 1 and 3 have factor 2.0, segments 0 and 4 have factor 3.0, etc.
+    // - Layers copy from their parent segments:
+    //   layer_0 copies from segment_2 (yRot and x)
+    //   layer_1 copies from segment_4 (yRot and x)
+    //   layer_2 copies from segment_1 (yRot and x)
+    //
+    // Our animation frames represent "bob" progressing through a walk cycle.
+    // For idle: r = 0 (limbSwingAmount = 0 when standing still)
+    // LCE formula multiplies by r, so when r=0, all movement is 0.
+    // For walk: r = 1, bob progresses through frames.
+    //
+    // Amplitude factors per segment (1 + |i - 2|):
+    // i=0: 1 + 2 = 3.0 (tail)
+    // i=1: 1 + 1 = 2.0
+    // i=2: 1 + 0 = 1.0 (center, largest segment)
+    // i=3: 1 + 1 = 2.0
+    // i=4: 1 + 2 = 3.0
+    // i=5: 1 + 3 = 4.0
+    // i=6: 1 + 4 = 5.0 (head)
+    //
+    // Y rotation amplitude: PI * 0.05 * factor = 0.15708 * factor
+    // X translation amplitude: PI * 0.2 * factor = 0.6283 * factor
+    //
+    // Phase: bob * 0.9 + i * 0.15 * PI
+    // This creates a wave traveling from tail to head
 
-    // Idle animation - subtle undulating even when stationary
+    const AMPLITUDE_FACTORS: [f32; 7] = [3.0, 2.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    const Y_ROT_BASE_AMPLITUDE: f32 = std::f32::consts::PI * 0.05; // ~0.15708
+    const X_TRANS_BASE_AMPLITUDE: f32 = std::f32::consts::PI * 0.2; // ~0.62832
+    const PHASE_SPEED: f32 = 0.9;
+    const PHASE_OFFSET: f32 = 0.15 * std::f32::consts::PI; // ~0.47124
+
+    // Idle animation: r = 0 (limbSwingAmount = 0 when standing still)
+    // LCE formula multiplies by r, so when r=0, all movement is 0.
+    // Static pose for idle.
     let mut idle_frames = Vec::new();
-    for i in 0..8 {
-        let time = i as f32 * 5.0; // 40 ticks per cycle
-        let r = 1.0;
-
+    for _i in 0..1 {
+        // Single frame for static idle
         let mut bone_rotations = HashMap::new();
+        let mut bone_positions = HashMap::new();
+
         for seg in 0..7 {
-            let phase_y = time * 0.9 + seg as f32;
-            let phase_z = time * 0.75 + seg as f32;
-            let y_rot = phase_y.sin() * 0.15 * r;
-            let z_rot = phase_z.sin() * 0.1 * r;
             bone_rotations.insert(
                 format!("segment_{}", seg),
-                quat_from_euler(0.0, y_rot, z_rot),
+                [1.0, 0.0, 0.0, 0.0], // Identity quaternion (no rotation)
+            );
+            bone_positions.insert(
+                format!("segment_{}", seg),
+                [0.0, 0.0, 0.0], // No translation
             );
         }
-        // Layers follow their parent segments
-        bone_rotations.insert("layer_0".to_string(), quat_from_euler(0.0, 0.0, 0.0));
-        bone_rotations.insert("layer_1".to_string(), quat_from_euler(0.0, 0.0, 0.0));
-        bone_rotations.insert("layer_2".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+
+        // Layers also static at idle
+        for layer in 0..3 {
+            bone_rotations.insert(format!("layer_{}", layer), [1.0, 0.0, 0.0, 0.0]);
+            bone_positions.insert(format!("layer_{}", layer), [0.0, 0.0, 0.0]);
+        }
 
         idle_frames.push(AnimationFrame {
-            duration: 5,
+            duration: 20,
             bone_rotations,
-            bone_positions: HashMap::new(),
+            bone_positions,
             bone_scales: HashMap::new(),
         });
     }
@@ -4291,31 +4335,65 @@ fn add_silverfish_animations(model: &mut MobModel) {
         },
     );
 
-    // Walk animation - faster undulation with forward motion
+    // Walk animation: r = 1 (full limbSwingAmount)
+    // "bob" parameter progresses through walk cycle.
+    // We'll create frames for one full cycle of bob (0 to 2*PI)
     let mut walk_frames = Vec::new();
-    for i in 0..8 {
-        let time = i as f32 * 3.0; // Faster cycle
+    let num_frames = 8;
+    for frame in 0..num_frames {
+        let bob = (frame as f32 / num_frames as f32) * 2.0 * std::f32::consts::PI;
         let r = 1.0;
 
         let mut bone_rotations = HashMap::new();
+        let mut bone_positions = HashMap::new();
+
+        // Compute segment rotations and translations per LCE formula
+        let mut segment_y_rots = [0.0; 7];
+        let mut segment_x_trans = [0.0; 7];
+
         for seg in 0..7 {
-            let phase_y = time * 1.5 + seg as f32;
-            let phase_z = time * 1.2 + seg as f32;
-            let y_rot = phase_y.sin() * 0.25 * r;
-            let z_rot = phase_z.sin() * 0.15 * r;
-            bone_rotations.insert(
-                format!("segment_{}", seg),
-                quat_from_euler(0.0, y_rot, z_rot),
-            );
+            let phase = bob * PHASE_SPEED + seg as f32 * PHASE_OFFSET;
+            let factor = AMPLITUDE_FACTORS[seg];
+
+            // yRot = cos(phase) * PI * 0.05 * factor
+            let y_rot = phase.cos() * Y_ROT_BASE_AMPLITUDE * factor;
+            // x translation = sin(phase) * PI * 0.2 * factor
+            let x_trans = phase.sin() * X_TRANS_BASE_AMPLITUDE * factor;
+
+            segment_y_rots[seg] = y_rot;
+            segment_x_trans[seg] = x_trans;
+
+            // Apply as rotation around Y axis and translation along X axis
+            bone_rotations.insert(format!("segment_{}", seg), quat_from_euler(0.0, y_rot, 0.0));
+            bone_positions.insert(format!("segment_{}", seg), [x_trans, 0.0, 0.0]);
         }
-        bone_rotations.insert("layer_0".to_string(), quat_from_euler(0.0, 0.0, 0.0));
-        bone_rotations.insert("layer_1".to_string(), quat_from_euler(0.0, 0.0, 0.0));
-        bone_rotations.insert("layer_2".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+
+        // Layers copy from their parent segments (LCE lines 107-111):
+        // bodyLayers[0]->yRot = bodyParts[2]->yRot; bodyLayers[0]->x = bodyParts[2]->x;
+        // bodyLayers[1]->yRot = bodyParts[4]->yRot; bodyLayers[1]->x = bodyParts[4]->x;
+        // bodyLayers[2]->yRot = bodyParts[1]->yRot; bodyLayers[2]->x = bodyParts[1]->x;
+        bone_rotations.insert(
+            "layer_0".to_string(),
+            quat_from_euler(0.0, segment_y_rots[2], 0.0),
+        );
+        bone_positions.insert("layer_0".to_string(), [segment_x_trans[2], 0.0, 0.0]);
+
+        bone_rotations.insert(
+            "layer_1".to_string(),
+            quat_from_euler(0.0, segment_y_rots[4], 0.0),
+        );
+        bone_positions.insert("layer_1".to_string(), [segment_x_trans[4], 0.0, 0.0]);
+
+        bone_rotations.insert(
+            "layer_2".to_string(),
+            quat_from_euler(0.0, segment_y_rots[1], 0.0),
+        );
+        bone_positions.insert("layer_2".to_string(), [segment_x_trans[1], 0.0, 0.0]);
 
         walk_frames.push(AnimationFrame {
             duration: 3,
             bone_rotations,
-            bone_positions: HashMap::new(),
+            bone_positions,
             bone_scales: HashMap::new(),
         });
     }
@@ -4330,7 +4408,8 @@ fn add_silverfish_animations(model: &mut MobModel) {
         },
     );
 
-    // Hurt animation - brief flash/contraction
+    // Hurt animation: LCE doesn't define a specific hurt animation for Silverfish.
+    // Use a brief contraction (MCLRE extension, not LCE parity).
     model.animations.insert(
         AnimationState::Hurt,
         Animation {
@@ -4342,6 +4421,9 @@ fn add_silverfish_animations(model: &mut MobModel) {
                         let mut m = HashMap::new();
                         for seg in 0..7 {
                             m.insert(format!("segment_{}", seg), quat_from_x(0.3));
+                        }
+                        for layer in 0..3 {
+                            m.insert(format!("layer_{}", layer), quat_from_x(0.3));
                         }
                         m
                     },
@@ -4360,7 +4442,8 @@ fn add_silverfish_animations(model: &mut MobModel) {
         },
     );
 
-    // Death animation - segments curl up
+    // Death animation: LCE doesn't define a specific death animation for Silverfish.
+    // Segments curl up (MCLRE extension, not LCE parity).
     let mut death_frames = Vec::new();
     for i in 0..6 {
         let t = i as f32 / 5.0;
@@ -4373,9 +4456,9 @@ fn add_silverfish_animations(model: &mut MobModel) {
                 quat_from_euler(curl * (seg as f32 / 6.0), 0.0, 0.0),
             );
         }
-        bone_rotations.insert("layer_0".to_string(), quat_from_euler(0.0, 0.0, 0.0));
-        bone_rotations.insert("layer_1".to_string(), quat_from_euler(0.0, 0.0, 0.0));
-        bone_rotations.insert("layer_2".to_string(), quat_from_euler(0.0, 0.0, 0.0));
+        for layer in 0..3 {
+            bone_rotations.insert(format!("layer_{}", layer), quat_from_euler(0.0, 0.0, 0.0));
+        }
 
         death_frames.push(AnimationFrame {
             duration: 3,
