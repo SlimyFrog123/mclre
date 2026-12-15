@@ -98,6 +98,11 @@ impl ReplicatedEntity {
         let pitch = (pitch as f32 / 256.0) * 360.0_f32.to_radians();
         let head_yaw = (head_yaw as f32 / 256.0) * 360.0_f32.to_radians();
 
+        let mut animation_controller = AnimationController::new();
+        // Initialize with Idle state using the model registry
+        let model = model_registry.get_or_default(entity_type);
+        animation_controller.set_state(AnimationState::Idle, &model);
+
         Self {
             entity_id,
             uuid: if entity_uuid.is_nil() {
@@ -115,7 +120,7 @@ impl ReplicatedEntity {
             metadata,
             spawned: true,
             last_update_tick: 0,
-            animation_controller: AnimationController::new(),
+            animation_controller,
             model_registry,
         }
     }
@@ -138,6 +143,11 @@ impl ReplicatedEntity {
         let pitch = (pitch as f32 / 256.0) * 360.0_f32.to_radians();
         let head_yaw = (head_yaw as f32 / 256.0) * 360.0_f32.to_radians();
 
+        let mut animation_controller = AnimationController::new();
+        // Initialize with Idle state using the model registry
+        let model = model_registry.get_or_default(EntityType::Player);
+        animation_controller.set_state(AnimationState::Idle, &model);
+
         Self {
             entity_id,
             uuid: Some(player_uuid),
@@ -151,7 +161,7 @@ impl ReplicatedEntity {
             metadata,
             spawned: true,
             last_update_tick: 0,
-            animation_controller: AnimationController::new(),
+            animation_controller,
             model_registry,
         }
     }
@@ -716,6 +726,30 @@ mod tests {
     };
     use mclre_render::MobModelRegistry;
     use std::sync::Arc;
+
+    /// Create a quaternion from Euler angles (radians) in XYZ order.
+    /// Returns [w, x, y, z] format.
+    fn quat_from_euler(x: f32, y: f32, z: f32) -> [f32; 4] {
+        let cx = (x * 0.5).cos();
+        let sx = (x * 0.5).sin();
+        let cy = (y * 0.5).cos();
+        let sy = (y * 0.5).sin();
+        let cz = (z * 0.5).cos();
+        let sz = (z * 0.5).sin();
+
+        [
+            cx * cy * cz + sx * sy * sz,
+            sx * cy * cz - cx * sy * sz,
+            cx * sy * cz + sx * cy * sz,
+            cx * cy * sz - sx * sy * cz,
+        ]
+    }
+
+    // LCE Silverfish animation constants (from SilverfishModel.cpp lines 103-104)
+    const SILVERFISH_AMPLITUDE_FACTORS: [f32; 7] = [3.0, 2.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    const SILVERFISH_Y_ROT_BASE: f32 = std::f32::consts::PI * 0.05;
+    const SILVERFISH_X_TRANS_BASE: f32 = std::f32::consts::PI * 0.2;
+    const SILVERFISH_PHASE_OFFSET: f32 = 0.15 * std::f32::consts::PI;
 
     #[test]
     fn test_replicated_entity_store_basic() {
@@ -2965,24 +2999,90 @@ mod tests {
 
         let model = model_registry.get_or_default(EntityType::Silverfish);
 
-        // Start in Idle state (static pose, r=0)
+        // Debug: check if model has Idle animation
+        eprintln!(
+            "Model has Idle animation: {}",
+            model.animations.contains_key(&AnimationState::Idle)
+        );
+        if let Some(idle_anim) = model.animations.get(&AnimationState::Idle) {
+            eprintln!("Idle animation frames: {}", idle_anim.frames.len());
+            if let Some(frame) = idle_anim.frames.first() {
+                eprintln!(
+                    "Frame 0 bone_rotations keys: {:?}",
+                    frame.bone_rotations.keys().collect::<Vec<_>>()
+                );
+                if let Some(rot) = frame.bone_rotations.get("segment_0") {
+                    eprintln!("segment_0 rotation in frame: {:?}", rot);
+                }
+            }
+        }
+
+        // Start in Idle state (bob=0, curved resting pose per LCE)
         let entity = store.get_entity(0, 1).unwrap();
         assert_eq!(
             entity.animation_controller.current_state,
             AnimationState::Idle
         );
 
-        // Verify idle pose has identity transforms
+        // Debug: print animation controller state before tick
+        eprintln!(
+            "Before tick: current_state={:?}, current_animation={:?}, current_frame={}, frame_time={}, progress={}",
+            entity.animation_controller.current_state,
+            entity.animation_controller.current_animation,
+            entity.animation_controller.current_frame,
+            entity.animation_controller.frame_time,
+            entity.animation_controller.progress
+        );
+
+        // Tick once to apply the first idle animation frame
+        store.tick_animations(0, &model_registry);
+
+        // Re-fetch entity after ticking (get_entity returns a clone)
+        let entity = store.get_entity(0, 1).unwrap();
+
+        eprintln!(
+            "After tick: current_state={:?}, current_animation={:?}, current_frame={}, frame_time={}, progress={}",
+            entity.animation_controller.current_state,
+            entity.animation_controller.current_animation,
+            entity.animation_controller.current_frame,
+            entity.animation_controller.frame_time,
+            entity.animation_controller.progress
+        );
+
+        // Verify idle pose has the correct LCE curved resting pose (bob=0)
         let idle_transforms = entity
             .animation_controller
             .get_local_bone_transforms(&model);
+
         for seg in 0..7 {
+            let phase = seg as f32 * SILVERFISH_PHASE_OFFSET;
+            let factor = SILVERFISH_AMPLITUDE_FACTORS[seg];
+            let expected_y_rot = phase.cos() * SILVERFISH_Y_ROT_BASE * factor;
+            let expected_x_trans = phase.sin() * SILVERFISH_X_TRANS_BASE * factor;
+            let expected_quat = quat_from_euler(0.0, expected_y_rot, 0.0);
+            let expected_pos = [expected_x_trans, 0.0, 0.0];
+
             let transform = idle_transforms.get(&format!("segment_{}", seg)).unwrap();
-            assert_eq!(
-                transform.1,
-                [1.0, 0.0, 0.0, 0.0],
-                "segment_{} should be identity at idle",
-                seg
+            // Check rotation (quaternion)
+            assert!(
+                (transform.1[0] - expected_quat[0]).abs() < 1e-4
+                    && (transform.1[1] - expected_quat[1]).abs() < 1e-4
+                    && (transform.1[2] - expected_quat[2]).abs() < 1e-4
+                    && (transform.1[3] - expected_quat[3]).abs() < 1e-4,
+                "segment_{} idle rotation mismatch: expected {:?}, got {:?}",
+                seg,
+                expected_quat,
+                transform.1
+            );
+            // Check position (translation)
+            assert!(
+                (transform.0[0] - expected_pos[0]).abs() < 1e-4
+                    && (transform.0[1] - expected_pos[1]).abs() < 1e-4
+                    && (transform.0[2] - expected_pos[2]).abs() < 1e-4,
+                "segment_{} idle position mismatch: expected {:?}, got {:?}",
+                seg,
+                expected_pos,
+                transform.0
             );
         }
 
@@ -3037,17 +3137,46 @@ mod tests {
             AnimationState::Idle
         );
 
-        // Verify idle pose returns to identity transforms
+        // Verify idle pose returns to the LCE curved resting pose (bob=0)
         let idle_transforms = entity
             .animation_controller
             .get_local_bone_transforms(&model);
+
+        // Expected idle pose values at bob=0 (LCE SilverfishModel.cpp lines 103-104)
+        const AMPLITUDE_FACTORS: [f32; 7] = [3.0, 2.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+        const Y_ROT_BASE: f32 = std::f32::consts::PI * 0.05;
+        const X_TRANS_BASE: f32 = std::f32::consts::PI * 0.2;
+        const PHASE_OFFSET: f32 = 0.15 * std::f32::consts::PI;
+
         for seg in 0..7 {
+            let phase = seg as f32 * PHASE_OFFSET;
+            let factor = AMPLITUDE_FACTORS[seg];
+            let expected_y_rot = phase.cos() * Y_ROT_BASE * factor;
+            let expected_x_trans = phase.sin() * X_TRANS_BASE * factor;
+            let expected_quat = quat_from_euler(0.0, expected_y_rot, 0.0);
+            let expected_pos = [expected_x_trans, 0.0, 0.0];
+
             let transform = idle_transforms.get(&format!("segment_{}", seg)).unwrap();
-            assert_eq!(
-                transform.1,
-                [1.0, 0.0, 0.0, 0.0],
-                "segment_{} should return to identity at idle",
-                seg
+            // Check rotation (quaternion)
+            assert!(
+                (transform.1[0] - expected_quat[0]).abs() < 1e-4
+                    && (transform.1[1] - expected_quat[1]).abs() < 1e-4
+                    && (transform.1[2] - expected_quat[2]).abs() < 1e-4
+                    && (transform.1[3] - expected_quat[3]).abs() < 1e-4,
+                "segment_{} idle rotation mismatch: expected {:?}, got {:?}",
+                seg,
+                expected_quat,
+                transform.1
+            );
+            // Check position (translation)
+            assert!(
+                (transform.0[0] - expected_pos[0]).abs() < 1e-4
+                    && (transform.0[1] - expected_pos[1]).abs() < 1e-4
+                    && (transform.0[2] - expected_pos[2]).abs() < 1e-4,
+                "segment_{} idle position mismatch: expected {:?}, got {:?}",
+                seg,
+                expected_pos,
+                transform.0
             );
         }
     }

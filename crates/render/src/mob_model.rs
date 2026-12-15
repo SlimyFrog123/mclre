@@ -225,7 +225,8 @@ impl AnimationController {
 
     /// Set the desired animation state.
     pub fn set_state(&mut self, state: AnimationState, model: &MobModel) {
-        if self.current_state == state {
+        // If already in this state with animation active, don't reset (allows repeated packets)
+        if self.current_state == state && self.current_animation == Some(state) {
             return;
         }
 
@@ -1260,6 +1261,274 @@ pub fn create_cuboid_mesh(
         vertices,
         indices: indices.to_vec(),
         texture_region: Some(texture_region),
+    }
+}
+
+/// Create a cuboid mesh with LCE-style per-face UV mapping (Minecraft cube net layout).
+/// This matches the LCE ModelPart::addBox texture mapping exactly.
+///
+/// Dimensions are in 1/16 block units (LCE model coordinates).
+/// texture_origin_u, texture_origin_v: texture atlas coordinates (in pixels) for the cuboid's texture origin.
+/// texture_atlas_width, texture_atlas_height: dimensions of the texture atlas (typically 64x32 or 64x64).
+/// width, height, depth: cuboid dimensions in 1/16 block units (LCE model coordinates).
+pub fn create_cuboid_mesh_lce(
+    width: f32,
+    height: f32,
+    depth: f32,
+    texture_origin_u: f32,
+    texture_origin_v: f32,
+    texture_atlas_width: f32,
+    texture_atlas_height: f32,
+) -> MeshData {
+    let w = width / 2.0;
+    let h = height;
+    let d = depth / 2.0;
+
+    // Convert texture origin from pixels to UV space (0.0 to 1.0)
+    let u = texture_origin_u / texture_atlas_width;
+    let v = texture_origin_v / texture_atlas_height;
+
+    // UV scale factors (pixels to UV)
+    let du = 1.0 / texture_atlas_width;
+    let dv = 1.0 / texture_atlas_height;
+
+    // Texture coordinates for each face in the cube net layout
+    // Cube net layout (u, v in pixels):
+    //         [Top: width×depth]
+    // [Left: depth×height] [Front: width×height] [Right: depth×height] [Back: width×height]
+    //         [Bottom: width×depth]
+
+    // Face UV coordinates (in UV space 0.0-1.0)
+    // Top face: u to u+width, v to v+depth
+    let top_u0 = u;
+    let top_u1 = u + width * du;
+    let top_v0 = v;
+    let top_v1 = v + depth * dv;
+
+    // Bottom face: u+depth to u+depth+width, v+height+depth to v+height+depth+depth
+    let bot_u0 = u + depth * du;
+    let bot_u1 = u + (depth + width) * du;
+    let bot_v0 = v + (height + depth) * dv;
+    let bot_v1 = v + (height + depth + depth) * dv;
+
+    // Front face: u+depth to u+depth+width, v+depth to v+depth+height
+    let front_u0 = u + depth * du;
+    let front_u1 = u + (depth + width) * du;
+    let front_v0 = v + depth * dv;
+    let front_v1 = v + (depth + height) * dv;
+
+    // Back face: u+depth+width+depth to u+depth+width+depth+width, v+depth to v+depth+height (mirrored horizontally)
+    let back_u0 = u + (2.0 * depth + width) * du;
+    let back_u1 = u + (2.0 * depth + 2.0 * width) * du;
+    let back_v0 = v + depth * dv;
+    let back_v1 = v + (depth + height) * dv;
+
+    // Left face: u to u+depth, v+depth to v+depth+height
+    let left_u0 = u;
+    let left_u1 = u + depth * du;
+    let left_v0 = v + depth * dv;
+    let left_v1 = v + (depth + height) * dv;
+
+    // Right face: u+depth+width to u+depth+width+depth, v+depth to v+depth+height
+    let right_u0 = u + (depth + width) * du;
+    let right_u1 = u + (depth + width + depth) * du;
+    let right_v0 = v + depth * dv;
+    let right_v1 = v + (depth + height) * dv;
+
+    let vertices = vec![
+        // Bottom face (y=0) - indices 0-3
+        ModelVertex {
+            position: [-w, 0.0, -d],
+            normal: [0.0, -1.0, 0.0],
+            uv: [u + depth * du, v + (height + depth + depth) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, 0.0, -d],
+            normal: [0.0, -1.0, 0.0],
+            uv: [u + (depth + width) * du, v + (height + depth + depth) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, 0.0, d],
+            normal: [0.0, -1.0, 0.0],
+            uv: [u + depth * du, v + (height + depth) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [-w, 0.0, d],
+            normal: [0.0, -1.0, 0.0],
+            uv: [u, v + (height + depth) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        // Top face (y=h)
+        ModelVertex {
+            position: [-w, h, -d],
+            normal: [0.0, 1.0, 0.0],
+            uv: [u, v],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, h, -d],
+            normal: [0.0, 1.0, 0.0],
+            uv: [u + width * du, v],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, h, d],
+            normal: [0.0, 1.0, 0.0],
+            uv: [u + width * du, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [-w, h, d],
+            normal: [0.0, 1.0, 0.0],
+            uv: [u, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        // Front face (z = -d)
+        ModelVertex {
+            position: [-w, 0.0, -d],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u + depth * du, v + (depth + height) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, 0.0, -d],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u + (depth + width) * du, v + (depth + height) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, h, -d],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u + (depth + width) * du, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [-w, h, -d],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u + depth * du, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        // Back face (z = d) - mirrored horizontally
+        ModelVertex {
+            position: [-w, 0.0, d],
+            normal: [0.0, 0.0, 1.0],
+            uv: [
+                u + (2.0 * depth + 2.0 * width) * du,
+                v + (depth + height) * dv,
+            ],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, 0.0, d],
+            normal: [0.0, 0.0, 1.0],
+            uv: [u + (2.0 * depth + width) * du, v + (depth + height) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, h, d],
+            normal: [0.0, 0.0, 1.0],
+            uv: [u + (2.0 * depth + width) * du, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [-w, h, d],
+            normal: [0.0, 0.0, 1.0],
+            uv: [u + (2.0 * depth + 2.0 * width) * du, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        // Left face (x = -w)
+        ModelVertex {
+            position: [-w, 0.0, -d],
+            normal: [-1.0, 0.0, 0.0],
+            uv: [u, v + (depth + height) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [-w, 0.0, d],
+            normal: [-1.0, 0.0, 0.0],
+            uv: [u + depth * du, v + (depth + height) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [-w, h, d],
+            normal: [-1.0, 0.0, 0.0],
+            uv: [u + depth * du, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [-w, h, -d],
+            normal: [-1.0, 0.0, 0.0],
+            uv: [u, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        // Right face (x = w)
+        ModelVertex {
+            position: [w, 0.0, -d],
+            normal: [1.0, 0.0, 0.0],
+            uv: [u + (depth + width) * du, v + (depth + height) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, 0.0, d],
+            normal: [1.0, 0.0, 0.0],
+            uv: [u + (depth + width + depth) * du, v + (depth + height) * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, h, d],
+            normal: [1.0, 0.0, 0.0],
+            uv: [u + (depth + width + depth) * du, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+        ModelVertex {
+            position: [w, h, -d],
+            normal: [1.0, 0.0, 0.0],
+            uv: [u + (depth + width) * du, v + depth * dv],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+            bone_indices: [0, 0, 0, 0],
+        },
+    ];
+
+    let indices = [
+        // Bottom
+        0, 2, 1, 2, 0, 3, // Top
+        4, 5, 6, 6, 7, 4, // Front
+        8, 9, 10, 10, 11, 8, // Back
+        12, 13, 14, 14, 15, 12, // Left
+        16, 17, 18, 18, 19, 16, // Right
+        20, 21, 22, 22, 23, 20,
+    ];
+
+    MeshData {
+        vertices,
+        indices: indices.to_vec(),
+        texture_region: None, // UVs are baked into vertices
     }
 }
 
@@ -3127,16 +3396,11 @@ fn create_silverfish_model(model: &mut MobModel) {
         let pos_y = (24.0 - h) / 16.0;
         let pos_z = z_placement[i] / 16.0;
 
-        let mesh = create_cuboid_mesh(
-            w,
-            h,
-            d,
-            TextureRegion {
-                u_min: tex_u / 64.0,
-                v_min: tex_v / 32.0,
-                u_max: (tex_u + w) / 64.0,
-                v_max: (tex_v + h) / 32.0,
-            },
+        let mesh = create_cuboid_mesh_lce(
+            w, h, d, tex_u, // texture origin U in pixels
+            tex_v, // texture origin V in pixels
+            64.0,  // texture atlas width (Silverfish uses 64x32)
+            32.0,  // texture atlas height
         );
 
         model.bones.insert(
@@ -3175,16 +3439,14 @@ fn create_silverfish_model(model: &mut MobModel) {
             ],
             rotation: [1.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
-            mesh: Some(create_cuboid_mesh(
+            mesh: Some(create_cuboid_mesh_lce(
                 10.0,
                 8.0,
                 BODY_SIZES[2][2], // depth matches segment 2 (3)
-                TextureRegion {
-                    u_min: 20.0 / 64.0,
-                    v_min: 0.0 / 32.0,
-                    u_max: 30.0 / 64.0,
-                    v_max: 8.0 / 32.0,
-                },
+                20.0,             // texture origin U (pixels)
+                0.0,              // texture origin V (pixels)
+                64.0,             // texture atlas width
+                32.0,             // texture atlas height
             )),
             children: vec![],
         },
@@ -3203,16 +3465,14 @@ fn create_silverfish_model(model: &mut MobModel) {
             ],
             rotation: [1.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
-            mesh: Some(create_cuboid_mesh(
+            mesh: Some(create_cuboid_mesh_lce(
                 6.0,
                 4.0,
                 BODY_SIZES[4][2], // depth matches segment 4 (3)
-                TextureRegion {
-                    u_min: 20.0 / 64.0,
-                    v_min: 11.0 / 32.0,
-                    u_max: 26.0 / 64.0,
-                    v_max: 15.0 / 32.0,
-                },
+                20.0,             // texture origin U (pixels)
+                11.0,             // texture origin V (pixels)
+                64.0,             // texture atlas width
+                32.0,             // texture atlas height
             )),
             children: vec![],
         },
@@ -3232,16 +3492,14 @@ fn create_silverfish_model(model: &mut MobModel) {
             ],
             rotation: [1.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
-            mesh: Some(create_cuboid_mesh(
+            mesh: Some(create_cuboid_mesh_lce(
                 6.0,
                 5.0,
                 BODY_SIZES[1][2], // depth matches segment 1 (2) -- LCE line 67
-                TextureRegion {
-                    u_min: 20.0 / 64.0,
-                    v_min: 18.0 / 32.0,
-                    u_max: 26.0 / 64.0,
-                    v_max: 23.0 / 32.0,
-                },
+                20.0,             // texture origin U (pixels)
+                18.0,             // texture origin V (pixels)
+                64.0,             // texture atlas width
+                32.0,             // texture atlas height
             )),
             children: vec![],
         },
@@ -4253,37 +4511,32 @@ fn add_silverfish_animations(model: &mut MobModel) {
     //   bodyLayers[2]->x = bodyParts[1]->x;
     // }
     //
-    // Key observations:
-    // - "bob" is the walk cycle parameter (limbSwing, 0 to 2*PI over a walk cycle)
-    // - "r" is the movement speed factor (limbSwingAmount, 0 when idle, 1 when walking)
+    // Key observations from the actual LCE source:
+    // - "bob" is the limb swing cycle parameter (passed from entity's limbSwing)
+    // - "r" is limbSwingAmount (passed but NOT USED in silverfish formulas)
     // - Y rotation (yRot): cos(bob * 0.9 + i * 0.15 * PI) * PI * 0.05 * (1 + |i - 2|)
     // - X translation (x): sin(bob * 0.9 + i * 0.15 * PI) * PI * 0.2 * |i - 2|
-    // - Segment 2 (index 2, the largest) has maximum amplitude (factor 1.0)
-    // - Segments 1 and 3 have factor 2.0, segments 0 and 4 have factor 3.0, etc.
-    // - Layers copy from their parent segments:
-    //   layer_0 copies from segment_2 (yRot and x)
-    //   layer_1 copies from segment_4 (yRot and x)
-    //   layer_2 copies from segment_1 (yRot and x)
+    // - The formulas do NOT multiply by r - r is passed but unused in silverfish!
+    // - Amplitude factors per segment (1 + |i - 2|):
+    //   i=0: 1 + 2 = 3.0 (tail)
+    //   i=1: 1 + 1 = 2.0
+    //   i=2: 1 + 0 = 1.0 (center, largest segment)
+    //   i=3: 1 + 1 = 2.0
+    //   i=4: 1 + 2 = 3.0
+    //   i=5: 1 + 3 = 4.0
+    //   i=6: 1 + 4 = 5.0 (head)
+    // - Y rotation amplitude: PI * 0.05 * factor = 0.15708 * factor
+    // - X translation amplitude: PI * 0.2 * factor = 0.6283 * factor
+    // - Phase: bob * 0.9 + i * 0.15 * PI
+    // - Layer assignments (LCE lines 107-111):
+    //   bodyLayers[0]->yRot = bodyParts[2]->yRot;  // NO x assignment for layer 0!
+    //   bodyLayers[1]->yRot = bodyParts[4]->yRot; bodyLayers[1]->x = bodyParts[4]->x;
+    //   bodyLayers[2]->yRot = bodyParts[1]->yRot; bodyLayers[2]->x = bodyParts[1]->x;
     //
-    // Our animation frames represent "bob" progressing through a walk cycle.
-    // For idle: r = 0 (limbSwingAmount = 0 when standing still)
-    // LCE formula multiplies by r, so when r=0, all movement is 0.
-    // For walk: r = 1, bob progresses through frames.
-    //
-    // Amplitude factors per segment (1 + |i - 2|):
-    // i=0: 1 + 2 = 3.0 (tail)
-    // i=1: 1 + 1 = 2.0
-    // i=2: 1 + 0 = 1.0 (center, largest segment)
-    // i=3: 1 + 1 = 2.0
-    // i=4: 1 + 2 = 3.0
-    // i=5: 1 + 3 = 4.0
-    // i=6: 1 + 4 = 5.0 (head)
-    //
-    // Y rotation amplitude: PI * 0.05 * factor = 0.15708 * factor
-    // X translation amplitude: PI * 0.2 * factor = 0.6283 * factor
-    //
-    // Phase: bob * 0.9 + i * 0.15 * PI
-    // This creates a wave traveling from tail to head
+    // Our animation frames represent "bob" (limbSwing) progressing through a walk cycle.
+    // Idle: bob = 0 (limbSwing = 0 when standing still)
+    // Walk: bob progresses through 0 to 2*PI over the walk cycle
+    // The LCE formulas do NOT use r (limbSwingAmount) at all for silverfish.
 
     const AMPLITUDE_FACTORS: [f32; 7] = [3.0, 2.0, 1.0, 2.0, 3.0, 4.0, 5.0];
     const Y_ROT_BASE_AMPLITUDE: f32 = std::f32::consts::PI * 0.05; // ~0.15708
@@ -4291,31 +4544,82 @@ fn add_silverfish_animations(model: &mut MobModel) {
     const PHASE_SPEED: f32 = 0.9;
     const PHASE_OFFSET: f32 = 0.15 * std::f32::consts::PI; // ~0.47124
 
-    // Idle animation: r = 0 (limbSwingAmount = 0 when standing still)
-    // LCE formula multiplies by r, so when r=0, all movement is 0.
-    // Static pose for idle.
+    // Idle animation: bob = 0 (limbSwing = 0 when standing still)
+    // At bob = 0: cos(0 + i*0.15*PI) * ... and sin(0 + i*0.15*PI) * ...
+    // This produces a non-zero static pose (not identity!)
+    // This is the actual LCE behavior - silverfish has a curved resting pose.
     let mut idle_frames = Vec::new();
-    for _i in 0..1 {
-        // Single frame for static idle
+    {
+        // Single frame for idle at bob = 0
+        let bob = 0.0;
         let mut bone_rotations = HashMap::new();
         let mut bone_positions = HashMap::new();
 
         for seg in 0..7 {
-            bone_rotations.insert(
-                format!("segment_{}", seg),
-                [1.0, 0.0, 0.0, 0.0], // Identity quaternion (no rotation)
-            );
-            bone_positions.insert(
-                format!("segment_{}", seg),
-                [0.0, 0.0, 0.0], // No translation
-            );
+            let phase = bob * PHASE_SPEED + seg as f32 * PHASE_OFFSET;
+            let factor = AMPLITUDE_FACTORS[seg];
+
+            // yRot = cos(phase) * PI * 0.05 * factor
+            let y_rot = phase.cos() * Y_ROT_BASE_AMPLITUDE * factor;
+            // x translation = sin(phase) * PI * 0.2 * factor
+            let x_trans = phase.sin() * X_TRANS_BASE_AMPLITUDE * factor;
+
+            bone_rotations.insert(format!("segment_{}", seg), quat_from_euler(0.0, y_rot, 0.0));
+            bone_positions.insert(format!("segment_{}", seg), [x_trans, 0.0, 0.0]);
         }
 
-        // Layers also static at idle
-        for layer in 0..3 {
-            bone_rotations.insert(format!("layer_{}", layer), [1.0, 0.0, 0.0, 0.0]);
-            bone_positions.insert(format!("layer_{}", layer), [0.0, 0.0, 0.0]);
+        // Layers copy from their reference segments at bob=0
+        // Layer 0: yRot from segment 2, NO x translation (LCE line 107)
+        let phase_2 = 0.0 * PHASE_SPEED + 2.0 * PHASE_OFFSET;
+        let factor_2 = AMPLITUDE_FACTORS[2];
+        let layer0_y_rot =
+            (PHASE_SPEED * 0.0 + 2.0 * PHASE_OFFSET).cos() * Y_ROT_BASE_AMPLITUDE * factor_2;
+        let layer0_x_trans =
+            (PHASE_SPEED * 0.0 + 2.0 * PHASE_OFFSET).sin() * X_TRANS_BASE_AMPLITUDE * factor_2;
+
+        let phase_4 = 0.0 * PHASE_SPEED + 4.0 * PHASE_OFFSET;
+        let factor_4 = AMPLITUDE_FACTORS[4];
+        let layer1_y_rot = phase_4.cos() * Y_ROT_BASE_AMPLITUDE * factor_4;
+        let layer1_x_trans = phase_4.sin() * X_TRANS_BASE_AMPLITUDE * factor_4;
+
+        let phase_1 = 0.0 * PHASE_SPEED + 1.0 * PHASE_OFFSET;
+        let factor_1 = AMPLITUDE_FACTORS[1];
+        let layer2_y_rot = phase_1.cos() * Y_ROT_BASE_AMPLITUDE * factor_1;
+        let layer2_x_trans = phase_1.sin() * X_TRANS_BASE_AMPLITUDE * factor_1;
+
+        let mut bone_rotations = HashMap::new();
+        let mut bone_positions = HashMap::new();
+
+        for seg in 0..7 {
+            let phase = 0.0 * PHASE_SPEED + seg as f32 * PHASE_OFFSET;
+            let factor = AMPLITUDE_FACTORS[seg];
+            let y_rot = phase.cos() * Y_ROT_BASE_AMPLITUDE * factor;
+            let x_trans = phase.sin() * X_TRANS_BASE_AMPLITUDE * factor;
+
+            bone_rotations.insert(format!("segment_{}", seg), quat_from_euler(0.0, y_rot, 0.0));
+            bone_positions.insert(format!("segment_{}", seg), [x_trans, 0.0, 0.0]);
         }
+
+        // Layer 0: ONLY yRot from segment 2 (LCE line 107), NO x translation
+        bone_rotations.insert(
+            "layer_0".to_string(),
+            quat_from_euler(0.0, layer0_y_rot, 0.0),
+        );
+        bone_positions.insert("layer_0".to_string(), [0.0, 0.0, 0.0]); // NO x translation for layer 0!
+
+        // Layer 1: yRot and x from segment 4 (LCE lines 108-109)
+        bone_rotations.insert(
+            "layer_1".to_string(),
+            quat_from_euler(0.0, layer1_y_rot, 0.0),
+        );
+        bone_positions.insert("layer_1".to_string(), [layer1_x_trans, 0.0, 0.0]);
+
+        // Layer 2: yRot and x from segment 1 (LCE lines 110-111)
+        bone_rotations.insert(
+            "layer_2".to_string(),
+            quat_from_euler(0.0, layer2_y_rot, 0.0),
+        );
+        bone_positions.insert("layer_2".to_string(), [layer2_x_trans, 0.0, 0.0]);
 
         idle_frames.push(AnimationFrame {
             duration: 20,
@@ -4335,14 +4639,12 @@ fn add_silverfish_animations(model: &mut MobModel) {
         },
     );
 
-    // Walk animation: r = 1 (full limbSwingAmount)
-    // "bob" parameter progresses through walk cycle.
-    // We'll create frames for one full cycle of bob (0 to 2*PI)
+    // Walk animation: bob progresses through 0 to 2*PI over the walk cycle
+    // The "bob" parameter is the entity's limbSwing (0 to 2*PI over a walk cycle)
     let mut walk_frames = Vec::new();
     let num_frames = 8;
     for frame in 0..num_frames {
         let bob = (frame as f32 / num_frames as f32) * 2.0 * std::f32::consts::PI;
-        let r = 1.0;
 
         let mut bone_rotations = HashMap::new();
         let mut bone_positions = HashMap::new();
@@ -4369,14 +4671,14 @@ fn add_silverfish_animations(model: &mut MobModel) {
         }
 
         // Layers copy from their parent segments (LCE lines 107-111):
-        // bodyLayers[0]->yRot = bodyParts[2]->yRot; bodyLayers[0]->x = bodyParts[2]->x;
+        // bodyLayers[0]->yRot = bodyParts[2]->yRot;  // NO x for layer 0
         // bodyLayers[1]->yRot = bodyParts[4]->yRot; bodyLayers[1]->x = bodyParts[4]->x;
         // bodyLayers[2]->yRot = bodyParts[1]->yRot; bodyLayers[2]->x = bodyParts[1]->x;
         bone_rotations.insert(
             "layer_0".to_string(),
             quat_from_euler(0.0, segment_y_rots[2], 0.0),
         );
-        bone_positions.insert("layer_0".to_string(), [segment_x_trans[2], 0.0, 0.0]);
+        bone_positions.insert("layer_0".to_string(), [0.0, 0.0, 0.0]); // NO x for layer 0!
 
         bone_rotations.insert(
             "layer_1".to_string(),
